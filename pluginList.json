@@ -65,6 +65,7 @@
             [ "fpp-plugin-FalconBeat", "https://raw.githubusercontent.com/GraphicHealer/fpp-plugin-FalconBeat/refs/heads/master/pluginInfo.json", "Audio", "2026-10-23" ],
             [ "AirDefender", "https://raw.githubusercontent.com/G-Hancox/AirDefender/refs/heads/master/pluginInfo.json", "Automation", "2026-10-26" ],
             [ "fpp-plugin-FalconBeat", "https://raw.githubusercontent.com/GraphicHealer/fpp-plugin-FalconBeat/refs/heads/master/pluginInfo.json", "Audio", "2026-10-23" ],
-            [ "fpp-plugin-ipscan", "https://raw.githubusercontent.com/computergeek1507/fpp-plugin-ipscan/refs/heads/main/pluginInfo.json", "Monitoring", "2026-11-30" ]
+            [ "fpp-plugin-ipscan", "https://raw.githubusercontent.com/computergeek1507/fpp-plugin-ipscan/refs/heads/main/pluginInfo.json", "Monitoring", "2026-11-30" ],
+            [ "fpp-marquee", "https://raw.githubusercontent.com/rremesar1-collab/fpp-marquee/refs/heads/main/pluginInfo.json", "Interaction", "2026-12-02" ]
         ]
 }
