@@ -1194,6 +1194,11 @@ def _log_naming_hits(root: str, exts=SCRIPT_EXT):
     `LOG_FILE="$LOG_DIR/SDCardRecover.log"` on the next was invisible to the
     same-line-only regex, and the mis-named log never gets rotated by FPP."""
     rx = re.compile(r'(logDirectory|LOGDIR)\b.*\.log\b', re.I)
+    # "plugin-" must START the name (after a path separator, quote, or
+    # whitespace), not merely appear in it: a repo named fpp-plugin-<x> made
+    # `$LOGDIR/fpp-plugin-<x>.log` pass a plain substring test
+    # (fpp-plugin-naughtynice, PR #297, 2026-10-25).
+    prefix_rx = re.compile(r'''(?:^|[/\\"'\s=(])plugin-''', re.I)
     alias_rx = re.compile(r'^\s*(?:local\s+|export\s+|var\s+|let\s+|const\s+)?\$?(\w+)\s*=\s*[^=].*?\b(logDirectory|LOGDIR)\b', re.I)
     for path in _iter_files(root, exts):
         rel = os.path.relpath(path, root)
@@ -1205,14 +1210,14 @@ def _log_naming_hits(root: str, exts=SCRIPT_EXT):
                 continue
             if re.search(r'\b(?:fppd|fpp|fppinit|apache2(?:-\w+)?)\.log\b', line, re.I):
                 continue  # reading/tailing FPP's own log isn't naming one
-            if rx.search(line) and "plugin-" not in line.lower():
+            if rx.search(line) and not prefix_rx.search(line):
                 yield rel, i, line.strip()
                 break
             m = alias_rx.match(line)
             if m and m.group(1).lower() not in ('logdir', 'logdirectory'):
                 aliases.add(m.group(1))
                 continue
-            if aliases and '.log' in line.lower() and 'plugin-' not in line.lower():
+            if aliases and '.log' in line.lower() and not prefix_rx.search(line):
                 # `$ALIAS`/`${ALIAS}` (shell, PHP) or bare word `ALIAS` (Python, JS)
                 # used in an expression that NAMES a log file - an assignment,
                 # a redirect/tee target, or an open-for-write - not one that
@@ -2444,21 +2449,63 @@ _PRIV_LISTEN_RX = re.compile(
     r'|\bListenStream\s*=|\bListenDatagram\s*=|^\s*Listen\s+\d+|<VirtualHost\s+[^>]*:\d+|\bnc\s+-l\b|\bsocat\b[^#\n]*-LISTEN|python3?\s+-m\s+http\.server\b'
     r'|\bwebsockets\.serve\s*\(|\bWebSocketServer\s*\(|\bcreateServer\s*\(|\bhttp\.listen\s*\(', re.I)
 _PRIV_PORT_RX = re.compile(r'(?<![\d.])(\d{2,5})(?![\d.])')
+# A unix-domain socket on the line itself: PHP's `stream_socket_server("unix://…")`,
+# a systemd `ListenStream=/run/x.sock` (or abstract `@name`).
+_PRIV_UNIX_LISTEN_RX = re.compile(r'unix://|\bListen(?:Stream|Datagram|SequentialPacket)\s*=\s*[/@]', re.I)
+_PRIV_LOOPBACK_RX = re.compile(r'127\.0\.0\.1|localhost|::1\b')
+
+
+def _priv_socket_var_is_local(line: str, text: str, consts: set[str]) -> bool:
+    """True when the line is `<var>.listen(N)` and every way the file binds or creates
+    `<var>` keeps it on the box: a `<var>.bind(...)` to loopback (literal or a
+    localhost constant) or to a non-tuple address of a socket the file creates as
+    AF_UNIX, or - with no bind in the file - only AF_UNIX creations. Python's
+    `listen(backlog)` says nothing about the address; the bind does.
+    (fpp-plugin-FalconBeat, PR #299: `srv.listen(8)` on a unix socket, with a
+    127.0.0.1 TCP fallback for non-Linux dev hosts.)"""
+    m = re.search(r'\b(\w+)\.listen\s*\(', line)
+    if not m:
+        return False
+    var = re.escape(m.group(1))
+    creates = re.findall(r'\b' + var + r'\s*=\s*socket\.socket\s*\(([^\n]*)', text)
+    is_unix = any("AF_UNIX" in c for c in creates)
+    binds = re.findall(r'\b' + var + r'\.bind\s*\(([^\n]*)', text)
+    if not binds:
+        return bool(creates) and all("AF_UNIX" in c for c in creates)
+    for arg in binds:
+        if _PRIV_LOOPBACK_RX.search(arg) or _priv_names_local_const(arg, consts):
+            continue
+        if is_unix and not arg.lstrip().startswith("("):
+            continue  # srv.bind(SOCK_PATH) on an AF_UNIX socket
+        return False
+    return True
 
 
 def _priv_listener_hits(root: str):
     """(relpath, lineno, line, port|None) for a server socket/listener in the plugin's
     own code, an Apache Listen/VirtualHost or a systemd .socket unit. A bind to
-    127.0.0.1/localhost is skipped: not reachable off-box, so not a privacy fact."""
+    127.0.0.1/localhost is skipped: not reachable off-box, so not a privacy fact.
+    So is a unix-domain socket (a path, not a port), for the same reason."""
     exts = _CFG_SCAN_EXTS + (".conf", ".socket", ".service", ".inc")
     consts: dict[str, set[str]] = {}
+    texts: dict[str, str] = {}
     for rel, i, line in _priv_lines(root, exts):
         if not _PRIV_LISTEN_RX.search(line) or re.search(r'127\.0\.0\.1|localhost|::1\b|std::bind|\.bind\s*\(\s*this', line):
             continue
+        if _PRIV_UNIX_LISTEN_RX.search(line):
+            continue
         if rel not in consts:
-            consts[rel] = _priv_local_consts(_read(os.path.join(root, rel)).splitlines())
+            texts[rel] = _read(os.path.join(root, rel))
+            consts[rel] = _priv_local_consts(texts[rel].splitlines())
         if _priv_names_local_const(line, consts[rel]):
             continue  # HOST = '127.0.0.1' ... HTTPServer((HOST, PORT), ...)
+        if _priv_socket_var_is_local(line, texts[rel], consts[rel]):
+            continue
+        # C: bind(fd, (struct sockaddr *)&addr, ...) / listen(fd, N) in a file that
+        # only ever builds a sockaddr_un (fpp-PulseMesh's control socket shape)
+        if re.search(r'(?<![.\w])(?:bind|listen)\s*\(', line) and "sockaddr_un" in texts[rel] \
+                and not re.search(r'sockaddr_in6?\b', texts[rel]):
+            continue
         ports = [int(p) for p in _PRIV_PORT_RX.findall(line) if 1 <= int(p) <= 65535]
         yield rel, i, line.strip(), (ports[0] if ports else None)
 
@@ -4454,7 +4501,14 @@ def lint_plugin_dir(root: str, repo_name: str | None = None, info: dict | None =
         first(r'\bunregisterPluginApi\s*\(', exts=(".cpp", ".cc", ".cxx")))
     has_own_register_apis = first(r'\bregisterApis\s*\(\s*\)', exts=(".cpp", ".cc", ".cxx"))
     direct_drogon_hit = first(r'drogon::app\(\)\s*\.\s*registerHandler\s*\(', exts=(".cpp", ".cc", ".cxx"))
-    unsafe_direct_routes = ships_native and bool(has_own_register_apis and direct_drogon_hit)
+    # The WebSocket form of the same mistake: a plugin's own Drogon
+    # WebSocketController (it registers itself the moment the .so is loaded)
+    # or a direct registerWebSocketController() call. Headers count here - a
+    # controller is a class, often declared in one. A WebSocketClient is a
+    # different thing (an outbound connection) and doesn't match.
+    own_ws_controller_hit = first(r'\bWebSocketController\s*<|\bregisterWebSocketController(Regex)?\s*\(',
+                                  exts=(".cpp", ".cc", ".cxx", ".h", ".hpp", ".hh"))
+    unsafe_direct_routes = ships_native and bool((has_own_register_apis and direct_drogon_hit) or own_ws_controller_hit)
     # A plugin defining createChannelOutput() (the ChannelOutputPlugin factory -
     # NOT merely inheriting the interface, which FPP's convenience base class
     # does unconditionally) is always refused a runtime unload while that
@@ -4659,19 +4713,19 @@ def lint_plugin_dir(root: str, repo_name: str | None = None, info: dict | None =
         if bad_hit:
             ext = os.path.splitext(bad_hit[0])[1].lower()
             if ext == ".php":
-                howto = (f'`$settings[\'logDirectory\']."/{repo}.log"` (requires '
+                howto = (f'`$settings[\'logDirectory\']."/plugin-{repo}.log"` (requires '
                           f'`include_once("/opt/fpp/www/common.php")` first - that\'s what '
                           f'populates the global `$settings` array)')
             elif ext == ".sh":
-                howto = (f'`$(getSetting logDirectory)/{repo}.log` (requires '
+                howto = (f'`$(getSetting logDirectory)/plugin-{repo}.log` (requires '
                           f'`. /opt/fpp/scripts/common` first - that\'s where `getSetting` is '
                           f'defined)')
             else:
-                howto = "FPP's log directory setting (`logDirectory`)"
+                howto = f"`plugin-{repo}.log` in FPP's log directory setting (`logDirectory`)"
             out.append(Finding(BEST_PRACTICE, "log-location",
                        f"writes a log outside FPP's logs directory ({bad_hit[0]}:{bad_hit[1]}: "
                        f"`{bad_hit[2]}`).\n"
-                       f"  - Log to {howto} instead, which resolves to /home/fpp/media/logs/{repo}.log "
+                       f"  - Log to {howto} instead, which resolves to /home/fpp/media/logs/plugin-{repo}.log "
                        f"today, so it's rotated and included in the Support Zip"))
 
     # The reverse problem: a non-.log file (PID file, sqlite DB, command queue,
@@ -5650,6 +5704,26 @@ def lint_plugin_dir(root: str, repo_name: str | None = None, info: dict | None =
                    f"  - Route the registration/teardown through registerPluginApi()/"
                    f"unregisterPluginApi() instead so FPP owns the route slot and disarms it (waiting "
                    f"for any in-flight request to finish) before the plugin object is destroyed"))
+
+    # Same hazard for a WebSocket route, and worse: there is no registerApis()
+    # gate to wait for, since a WebSocketController's WS_PATH_LIST registers
+    # itself with Drogon as a static initializer the moment the .so is loaded.
+    # On a Plugin Manager install that is after Drogon is running, when its
+    # route table is frozen, and nothing ever takes the route back, so after an
+    # unload it points at a controller whose code may be unmapped. FPP 10.4 added
+    # registerPluginWebSocket()/unregisterPluginWebSocket() for exactly this.
+    if ships_native and own_ws_controller_hit:
+        out.append(Finding(BLOCKER, "own-websocket-controller",
+                   f"serves a WebSocket from its own Drogon WebSocketController "
+                   f"({own_ws_controller_hit[0]}:{own_ws_controller_hit[1]}: `{own_ws_controller_hit[2]}`) - "
+                   f"that registers the route with Drogon as soon as the plugin's .so is loaded, which on "
+                   f"an install from the Plugin Manager is after Drogon has started (its route table is "
+                   f"frozen by then), and Drogon has no way to remove it again.\n"
+                   f"  - FPP unloads plugins on every install/uninstall/upgrade, so the route outlives the "
+                   f"plugin: the next connection to it runs code from a plugin that is gone.\n"
+                   f"  - Serve it through FPPPlugins::registerPluginWebSocket()/unregisterPluginWebSocket() "
+                   f"(PluginWebSocket.h, FPP 10.4+; clients connect to /fppdws/plugin?name=<name>) so FPP "
+                   f"owns the route and disarms it, closing its connections, before the plugin is destroyed"))
 
     # A plugin registering C++ Command objects (CommandManager::addCommand(),
     # not the commands/descriptions.json script mechanism) is expected to take

@@ -909,6 +909,28 @@ class LogNamingAlias(unittest.TestCase):
         self.assertEqual(self.hits('LOG_DIR="${LOGDIR:-/home/fpp/media/logs}"\nfind "$LOG_DIR" -name "*.log" -mtime +7 -delete\n'), [])
         self.assertEqual(self.hits("<?php\n$logDir = $settings['logDirectory'];\n$t = file_get_contents($logDir . '/fppd.log');\n", "x.php"), [])
 
+    def test_plugin_inside_repo_name_is_not_the_prefix(self):
+        # fpp-plugin-naughtynice (PR #297): "plugin-" inside the repo name passed.
+        self.assertEqual(self.hits('LOGFILE="${LOGDIR}/fpp-plugin-naughtynice.log"\n'), [1])
+        self.assertEqual(self.hits('LOG_DIR="${LOGDIR:-/home/fpp/media/logs}"\nLOG_FILE="$LOG_DIR/fpp-plugin-x.log"\n'), [2])
+
+    def test_real_prefix_is_silent(self):
+        self.assertEqual(self.hits('LOGFILE="${LOGDIR}/plugin-fpp-plugin-naughtynice.log"\n'), [])
+        self.assertEqual(self.hits('LOG_DIR="${LOGDIR}"\nLOG_FILE="$LOG_DIR/plugin-${REPO}.log"\n'), [])
+        self.assertEqual(self.hits("<?php\n$f = $settings['logDirectory'] . '/' . 'plugin-' . $repo . '.log';\n", "x.php"), [])
+        self.assertEqual(self.hits("<?php\n$f = $settings['logDirectory'] . \"/plugin-\" . $repo . \".log\";\n", "x.php"), [])
+        self.assertEqual(self.hits('log = os.path.join(os.environ["LOGDIR"], f"plugin-{REPO}.log")\n', "x.py"), [])
+
+
+class LogLocationAdvice(unittest.TestCase):
+    def test_suggested_name_has_plugin_prefix(self):
+        # The advice used to say `<repo>.log`, contradicting §1.1 and log-naming.
+        found = _lint({"scripts/fpp_install.sh": '#!/bin/bash\nset -e\necho hi >> /tmp/x.log\n'},
+                      "fpp-foo", codes=("log-location",))
+        msg = found["log-location"][1]
+        self.assertIn("plugin-fpp-foo.log", msg)
+        self.assertNotIn("/fpp-foo.log", msg)
+
 
 class BusyWaitPoll(unittest.TestCase):
     def hits(self, files):
@@ -1318,3 +1340,41 @@ class CaseSensitiveFlags(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OwnWebSocketController(unittest.TestCase):
+    """own-websocket-controller: a plugin's own Drogon WebSocketController (or a
+    direct registerWebSocketController call) is a BLOCKER; serving a WebSocket
+    through registerPluginWebSocket() or opening an outbound WebSocketClient is
+    not."""
+
+    MK = "include $(SRCDIR)/makefiles/common/setup.mk\nall: libfpp-foo.$(SHLIB_EXT)\n"
+
+    def findings(self, files: dict):
+        return _lint({"Makefile": self.MK, **files}, "fpp-foo",
+                     codes=("own-websocket-controller",))
+
+    def test_controller_in_header_fires_blocker(self):
+        found = self.findings({"src/Feed.h": (
+            "#include <drogon/WebSocketController.h>\n"
+            "class Feed : public drogon::WebSocketController<Feed> {\n"
+            "    WS_PATH_LIST_BEGIN\n    WS_PATH_ADD(\"/feed\");\n    WS_PATH_LIST_END\n};\n")})
+        self.assertEqual(found["own-websocket-controller"][0], L.BLOCKER)
+        self.assertIn("src/Feed.h:2", found["own-websocket-controller"][1])
+        self.assertIn("registerPluginWebSocket()", found["own-websocket-controller"][1])
+
+    def test_direct_registration_fires(self):
+        found = self.findings({"plugin.cpp": (
+            'void arm() { drogon::app().registerWebSocketController("/feed", "Feed"); }\n')})
+        self.assertIn("own-websocket-controller", found)
+
+    def test_plugin_websocket_and_client_are_silent(self):
+        self.assertEqual(self.findings({"plugin.cpp": (
+            "#include \"PluginWebSocket.h\"\n#include <drogon/WebSocketClient.h>\n"
+            "void arm() { FPPPlugins::registerPluginWebSocket(\"fpp-foo/feed\", {}); }\n"
+            "auto c = drogon::WebSocketClient::newWebSocketClient(\"ws://peer\");\n")}), {})
+
+    def test_script_plugin_is_not_checked(self):
+        # Without a native build there is no .so to load the controller from.
+        self.assertEqual(_lint({"notes/Feed.h": "class Feed : public drogon::WebSocketController<Feed> {};\n"},
+                               "fpp-foo", codes=("own-websocket-controller",)), {})
