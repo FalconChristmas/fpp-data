@@ -66,6 +66,7 @@
             [ "AirDefender", "https://raw.githubusercontent.com/G-Hancox/AirDefender/refs/heads/master/pluginInfo.json", "Automation", "2026-10-26" ],
             [ "fpp-plugin-ipscan", "https://raw.githubusercontent.com/computergeek1507/fpp-plugin-ipscan/refs/heads/main/pluginInfo.json", "Monitoring", "2026-11-30" ],
             [ "fpp-plugin-carolsync", "https://raw.githubusercontent.com/dadcoachengineer/fpp-plugin-carolsync/refs/heads/main/pluginInfo.json", "Audio", "2026-12-16" ],
-            [ "AudioLeveler", "https://raw.githubusercontent.com/G-Hancox/AudioLeveler/refs/heads/master/pluginInfo.json", "Audio", "2026-11-08" ]
+            [ "AudioLeveler", "https://raw.githubusercontent.com/G-Hancox/AudioLeveler/refs/heads/master/pluginInfo.json", "Audio", "2026-11-08" ],
+            [ "fpp-phoneremote", "https://raw.githubusercontent.com/heffneil/fpp-phoneremote/refs/heads/master/pluginInfo.json", "Interaction", "2026-12-09" ]
         ]
 }
