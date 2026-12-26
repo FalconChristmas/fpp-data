@@ -68,6 +68,7 @@
             [ "fpp-plugin-carolsync", "https://raw.githubusercontent.com/dadcoachengineer/fpp-plugin-carolsync/refs/heads/main/pluginInfo.json", "Audio", "2026-12-16" ],
             [ "AudioLeveler", "https://raw.githubusercontent.com/G-Hancox/AudioLeveler/refs/heads/master/pluginInfo.json", "Audio", "2026-11-08" ],
             [ "fpp-tailscale", "https://raw.githubusercontent.com/ChonLee/fpp-tailscale/refs/heads/main/pluginInfo.json", "Monitoring", "2026-10-16" ],
-            [ "fpp-StepperMotion", "https://raw.githubusercontent.com/darylc/fpp-StepperMotion/refs/heads/main/pluginInfo.json", "Hardware", "2026-11-25" ]
+            [ "fpp-StepperMotion", "https://raw.githubusercontent.com/darylc/fpp-StepperMotion/refs/heads/main/pluginInfo.json", "Hardware", "2026-11-25" ],
+            [ "fpp-FlightMatrix", "https://raw.githubusercontent.com/TurtleThumper/fpp-FlightMatrix/refs/heads/main/pluginInfo.json", "Messaging", "2026-12-26" ]
         ]
 }
