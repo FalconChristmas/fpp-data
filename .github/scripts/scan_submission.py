@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -91,6 +92,65 @@ def already_listed(repo_name: str, plugin_list_path: str) -> bool:
     except (OSError, ValueError):
         return False
     return any(e and e[0].lower() == repo_name.lower() for e in entries if isinstance(e, list))
+
+# The trap box on the submission form (plugin-submission.yml): ticking it says the
+# submitter didn't read the boxes.
+TRAP_TEXT = "without reading what it says"
+LIFE_CYCLE_STEPS = 5
+_BARE_ANSWER_RX = re.compile(r"(?:pass(?:ed|es)?|ok(?:ay)?|yes|y|done|good|fine|works?|worked|tested|[\W_]*)[\s.!]*", re.I)
+
+
+def form_section(body: str, label: str) -> str | None:
+    """All the text under the form's '### <label>' heading, or None if the issue has
+    no such heading (it was opened with an older form)."""
+    m = re.search(r"^###[ \t]+" + re.escape(label) + r"[ \t]*$(.*?)(?=^###[ \t]|\Z)",
+                  (body or "").replace("\r\n", "\n"), re.M | re.S)
+    return m.group(1).strip() if m else None
+
+
+def form_findings(body: str) -> list[tuple[str, str, str]]:
+    """Answers on the submission form that need another look. GitHub can't check these:
+    the boxes aren't marked required (that would give the trap away), and the life-cycle
+    field comes pre-filled. Fields the issue doesn't have are skipped, so requests
+    opened with an older form are not held up."""
+    out = []
+    ticked_trap, unticked = False, []
+    for mark, text in re.findall(r"^\s*[-*] \[([ xX])\] (.+?)\s*$", form_section(body, "Acknowledgements") or "", re.M):
+        if TRAP_TEXT in text:
+            ticked_trap = mark != " "
+        elif mark == " ":
+            unticked.append(text if len(text) <= 90 else text[:87].rstrip() + "...")
+    if ticked_trap:
+        out.append((BLOCKER, "boxes-not-read",
+                    "you ticked the box that says you ticked every box without reading it. Please read each "
+                    "one now, then untick that box on this issue. The check runs again by itself."))
+    if unticked:
+        out.append((BLOCKER, "boxes-not-ticked",
+                    "these boxes on this issue aren't ticked: " + "; ".join(f'"{t}"' for t in unticked)
+                    + ". Tick each one that is true, and the check runs again by itself. If one isn't "
+                      "true, change the plugin first."))
+
+    results = form_section(body, "Life-cycle test results")
+    if results is not None:
+        answers, step = {}, None
+        for line in results.splitlines():
+            m = re.match(r"\s*(\d)[.)]\s*(.*)", line)
+            if m and 1 <= int(m.group(1)) <= LIFE_CYCLE_STEPS:
+                step = int(m.group(1))
+                # the pre-filled label ends at the first colon; without one it's all answer
+                label, colon, rest = m.group(2).partition(":")
+                answers[step] = rest if colon else label
+            elif step:
+                answers[step] += " " + line
+        missing = [str(n) for n in range(1, LIFE_CYCLE_STEPS + 1)
+                   if _BARE_ANSWER_RX.fullmatch(answers.get(n, "").strip())]
+        if missing:
+            out.append((BLOCKER, "life-cycle-results",
+                        f"the life-cycle test results don't say what you saw for step{'s' if len(missing) > 1 else ''} "
+                        f"{', '.join(missing)}. Do each step on a real player, then edit this issue and describe "
+                        f"what happened, not just \"pass\". If a step doesn't apply, say why."))
+    return out
+
 
 CLONE_TIMEOUT = 60  # seconds
 
@@ -158,7 +218,9 @@ def main():
     args = ap.parse_args()
 
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
-    findings = []  # (severity, code, message)
+    # The issue body comes through the environment: it is raw text from the form.
+    form = form_findings(os.environ.get("ISSUE_BODY", ""))
+    findings = list(form)  # (severity, code, message)
 
     info, err = fetch_json(args.plugininfo_url)
     if err:
@@ -289,6 +351,9 @@ def main():
 
     result = {
         "pass": not blocking,
+        # False when the form itself needs fixing. /submit doesn't override that: it is
+        # for disagreeing with a finding about the plugin.
+        "form_ok": not form,
         "already_listed": already,
         "linted": linted,
         # The repo's owner on GitHub now (what the ownership check used), else the

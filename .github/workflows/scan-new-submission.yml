@@ -172,6 +172,7 @@ jobs:
           # out of the intended command. Same class of fix as the "Comment + close"
           # step in remove-plugin-verify.yml.
           PLUGININFO_URL: ${{ steps.extract.outputs.plugininfo_url }}
+          ISSUE_BODY: ${{ github.event.issue.body }}   # raw form text, same reasoning
           # Same repo variable the fpp<major> new-major-release scan reads (daily-fpp-compat.yml,
           # new-major-release-scan.yml) - one place to bump when FPP cuts a new major, instead of
           # this workflow drifting out of sync with what "current" means.
@@ -220,7 +221,9 @@ jobs:
             // the authz step's already-correct (word-boundary, not substring) parse
             // rather than re-deriving it here - recomputing it independently is exactly
             // how this drifted out of sync and reintroduced the substring-match bug.
-            const isSubmitOverride = '${{ steps.authz.outputs.command }}' === 'submit';
+            // /submit overrides findings about the plugin, not an unfinished form.
+            const usedSubmit = '${{ steps.authz.outputs.command }}' === 'submit';
+            const isSubmitOverride = usedSubmit && result.form_ok;
 
             // repoName/repo/owner are derived server-side by scan_submission.py from
             // pluginInfo.json (authoritative), not taken from the issue body - surfaced
@@ -282,7 +285,11 @@ jobs:
               msg = ['### ✅ Automated plugin check: passed',
                      ''];
               if (fieldBlock) msg.push(...fieldBlock, '');
-              msg.push(`@${reporter} no blocking issues found. A maintainer will still review this by hand before it's added to \`pluginList.json\`.`);
+              msg.push(`@${reporter} no blocking issues found. A maintainer will still review this by hand before it's added to \`pluginList.json\`.`,
+                       '',
+                       'This check only finds what a script can recognise, and most plugins that pass it still need changes. ' +
+                       'While you wait, we strongly recommend going through the [self-review guide](https://github.com/FalconChristmas/fpp-plugin-Template/blob/master/PLUGIN_SELF_REVIEW.md), ' +
+                       'above all if an AI assistant wrote any of the plugin.');
             } else {
               msg = ['### 🛑 Automated plugin check: needs changes',
                      ''];
@@ -298,9 +305,16 @@ jobs:
                          `@${reporter} used \`/submit\` to flag this for maintainer review despite the findings above. ` +
                          'A human will take it from here.');
               } else {
-                msg.push('',
-                         'Push a fix to your repo, then comment `/recheck` here (no need to edit this issue) to re-run the scan. ' +
-                         'If you believe these checks are wrong and want a maintainer to look anyway, comment `/submit` instead.');
+                if (usedSubmit) {
+                  msg.push('', '`/submit` can\'t skip the questions on the form. Please finish those first.');
+                }
+                // Form answers are fixed on this issue, plugin findings in the repo.
+                const formCodes = ['boxes-not-read', 'boxes-not-ticked', 'life-cycle-results'];
+                if (findings.some(f => f.severity !== 'optional' && !formCodes.includes(f.code))) {
+                  msg.push('',
+                           `Push a fix to your repo, then comment \`/recheck\` here${result.form_ok ? ' (no need to edit this issue)' : ''} to re-run the scan. ` +
+                           'If you believe these checks are wrong and want a maintainer to look anyway, comment `/submit` instead.');
+                }
                 // plugininfo-fetch/no-repo-url specifically mean we couldn't even resolve a
                 // repo from what was entered - that's not a "push a fix" situation (there's
                 // no real repo state to fix yet), it's much more often just a wrong/garbled

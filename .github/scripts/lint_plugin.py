@@ -4334,8 +4334,8 @@ def lint_plugin_dir(root: str, repo_name: str | None = None, info: dict | None =
                    f"{hit[1]}: `{hit[2]}`).\n"
                    f"  - Use `${{MEDIADIR}}`/`${{FPPDIR}}` (shell) or `$settings['mediaDirectory']`/"
                    f"`$settings['fppDir']` (PHP) instead of a hardcoded `/home/pi/...`, and put a "
-                   f"lock/PID file inside the plugin's own directory rather than shared `/tmp`, which "
-                   f"any other process can also write to"))
+                   f"lock/PID file in `/dev/shm/{repo}/` rather than shared `/tmp`, which "
+                   f"any other process can also write to (guidelines §5)"))
 
     hit = first(r'chmod\s+(-R\s+)?(777|666|a\+w|o\+w)\b')
     if hit:
@@ -4584,12 +4584,19 @@ def lint_plugin_dir(root: str, repo_name: str | None = None, info: dict | None =
                  r'(?:[AbcCdDeEFhHKmoPQrtTuUwxXyYz]\S*)?(?![^\s\'"\\);`])|--(?:proxy-)?insecure\b)', exts=(".sh",)) \
         or first(r'''NODE_TLS_REJECT_UNAUTHORIZED\s*=\s*['"]?0''')
     if hit:
-        out.append(Finding(BLOCKER, "tls-verify-disabled",
+        # BEST_PRACTICE, not BLOCKER: guidelines 16.5 allows an off-by-default setting
+        # (many players have a wrong clock, and local devices are often self-signed), and
+        # this can't tell that apart from checks that are always off.
+        out.append(Finding(BEST_PRACTICE, "tls-verify-disabled",
                    f"TLS certificate verification is disabled ({hit[0]}:{hit[1]}: `{hit[2]}`) - this "
                    f"accepts a connection to anyone who can intercept the traffic (a malicious AP, a "
                    f"compromised router), not just the intended server.\n"
-                   f"  - Remove the override and fix the underlying cert issue instead (e.g. "
-                   f"bundle/trust the CA properly)"))
+                   f"  - Leave the check on by default. If it fails, show the real error and suggest "
+                   f"checking the player's date and time: a wrong clock is the usual cause\n"
+                   f"  - A setting to skip it, off by default, is allowed for a wrong clock or a "
+                   f"self-signed device, but never when sending passwords, keys or personal data over "
+                   f"the internet, or downloading code to run (guidelines §16.5). If that's what this "
+                   f"is, comment `/submit` and say so"))
 
     # Settings value concatenated into an HTML attribute with no escaping -
     # stored/reflected XSS if that setting is ever attacker-influenced.
@@ -5518,7 +5525,8 @@ def lint_plugin_dir(root: str, repo_name: str | None = None, info: dict | None =
     # to this one, and were never meant to ship inside a real plugin repo. Forgetting to
     # delete them after forking the template is an easy miss, and leaves every installer
     # looking at generic template docs instead of anything about this actual plugin.
-    leftover_template_docs = sorted(n for n in names if n.lower() in ("plugin_guidelines.md", "plugininfo_format.md"))
+    leftover_template_docs = sorted(n for n in names if n.lower() in (
+        "plugin_guidelines.md", "plugininfo_format.md", "plugin_self_review.md"))
     if leftover_template_docs:
         out.append(Finding(BEST_PRACTICE, "leftover-template-docs",
                    f"{', '.join(leftover_template_docs)} - these are fpp-plugin-Template's own docs on "
@@ -5787,8 +5795,8 @@ def lint_plugin_dir(root: str, repo_name: str | None = None, info: dict | None =
                    f"fppd waits for these scripts, so it is held for as long as they take, even if "
                    f"that is only a second (guideline 2.5).\n"
                    f"  - Return at once and let the slow part finish in the background: "
-                   f"`systemctl --no-block stop <unit>`, or send the signal and put the "
-                   f"wait-then-kill step in `( ... ) >/dev/null 2>&1 &`"))
+                   f"`systemctl --no-block stop <unit>`, or send your daemon one "
+                   f"`kill` and return without waiting for it to exit"))
 
     svc_hits = list(_service_outlives_fppd_hits(root))
     if svc_hits:

@@ -1322,6 +1322,15 @@ class CaseSensitiveFlags(unittest.TestCase):
                      "curl -sk https://example.com/x", "curl -fsSLk https://example.com/x"):
             self.assertTrue(self.tls(line), line)
 
+    def test_insecure_is_best_practice_and_mentions_the_allowed_setting(self):
+        with tempfile.TemporaryDirectory() as root:
+            os.makedirs(os.path.join(root, "scripts"))
+            with open(os.path.join(root, "scripts", "fetch.sh"), "w") as f:
+                f.write("#!/bin/bash\nset -e\ncurl -k https://192.168.1.5/x\n")
+            found = [f for f in L.lint_plugin_dir(root) if f.code == "tls-verify-disabled"]
+        self.assertEqual([f.severity for f in found], [L.BEST_PRACTICE])
+        self.assertIn("off by default", found[0].message)
+
     def test_k_as_an_argument_or_after_a_pipe_does_not_fire(self):
         for line in ("curl -obackup.tar https://example.com/x", "curl -s https://example.com/x | sort -k2",
                      "curl -H key:1 https://example.com/x-k"):
@@ -1473,6 +1482,13 @@ class MenuInjects(unittest.TestCase):
     def test_plain_menu_and_plugin_page_are_silent(self):
         self.assertEqual(self.hits({"menu.inc": "<?php\n// <script> not here\necho '<li><a href=\"x\">X</a></li>';\n",
                                     "content.php": "<script src=\"x.js\"></script>\n"}), [])
+
+
+class LeftoverTemplateDocs(unittest.TestCase):
+    def test_all_three_template_docs(self):
+        for name in ("PLUGIN_GUIDELINES.md", "PLUGININFO_FORMAT.md", "PLUGIN_SELF_REVIEW.md"):
+            self.assertIn("leftover-template-docs", _lint({name: "x\n"}, codes=("leftover-template-docs",)), name)
+        self.assertEqual(_lint({"README.md": "x\n"}, codes=("leftover-template-docs",)), {})
 
 
 class GtagWordBoundary(unittest.TestCase):

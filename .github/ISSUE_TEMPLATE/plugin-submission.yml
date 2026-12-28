@@ -18,6 +18,15 @@ description: Do not open this directly - use Submit a plugin instead (link at th
 title: "[New Plugin Submission - do not edit this title]"
 labels: ["plugin", "submission"]
 body:
+  - type: markdown
+    attributes:
+      value: >
+        **Have you tested and reviewed your own plugin?** The ten-minute
+        [life-cycle test](https://github.com/FalconChristmas/fpp-plugin-Template/blob/master/PLUGIN_GUIDELINES.md#15-test-it-on-a-real-player)
+        is required. The
+        [self-review guide](https://github.com/FalconChristmas/fpp-plugin-Template/blob/master/PLUGIN_SELF_REVIEW.md)
+        is strongly recommended, above all if an AI assistant wrote any of the plugin.
+
   # No "GitHub repo" field: a prior version of this form had one, purely so a
   # maintainer skimming the issue would see a clickable repo link immediately. But an
   # editable field a submitter can freely change and that scan_submission.py never
@@ -92,23 +101,71 @@ body:
     validations:
       required: true
 
+  # TESTING: specific answers instead of an "I have tested it" box, which costs nothing
+  # to tick. Keep these below Category: the workflow takes the first heading that
+  # matches, so free text here must not be able to come first.
+  - type: input
+    id: tested_release
+    attributes:
+      label: Tested on the latest FPP release
+      description: The exact version FPP shows, and the hardware you used.
+      placeholder: "10.3 on a Raspberry Pi 4"
+    validations:
+      required: true
+
+  - type: input
+    id: tested_nightly
+    attributes:
+      label: Tested on the current nightly build
+      description: The exact version FPP shows, and the hardware you used.
+      placeholder: "10.x-master-123-gabc1234 on a Raspberry Pi 5"
+    validations:
+      required: true
+
+  # The numbered lines are pre-filled, so GitHub counts this field as answered even when
+  # it's untouched. scan_submission.py's form_findings() checks each step has an answer;
+  # its LIFE_CYCLE_STEPS must match the numbering here and in PLUGIN_GUIDELINES.md 15.
+  - type: textarea
+    id: life_cycle
+    attributes:
+      label: Life-cycle test results
+      description: >
+        Do the [life-cycle test](https://github.com/FalconChristmas/fpp-plugin-Template/blob/master/PLUGIN_GUIDELINES.md#15-test-it-on-a-real-player)
+        on a real player, then say **what you saw** at each step, not just "pass". If a step
+        doesn't apply to your plugin, say why.
+      value: |
+        1. Update while running, then Stop:
+        2. Reinstall while on:
+        3. Stop and start FPP:
+        4. Uninstall, then install:
+        5. Start with no network:
+    validations:
+      required: true
+
+  - type: textarea
+    id: not_tested
+    attributes:
+      label: What have you not tested, or what doesn't work yet?
+      description: Every plugin has limits, and telling us about them won't count against you. If there really is nothing, say so.
+    validations:
+      required: true
+
+  # None of these is `required`, on purpose: GitHub marks required boxes with a red
+  # asterisk, which would give away the third one. It's a trap - a tick there means the
+  # submitter ticked everything without reading it. scan_submission.py's form_findings()
+  # checks the boxes instead, and finds the trap by TRAP_TEXT, so keep the two in step.
   - type: checkboxes
     id: acknowledgements
     attributes:
       label: Acknowledgements
       description: >
-        These mirror the Contribution Guidelines. All are required - please confirm each.
+        These mirror the Contribution Guidelines. Read each one, and tick it only if it's true.
       options:
-        - label: This plugin is production release quality and I have tested it on both the latest released version of FPP **and** the current nightly build.
-          required: true
         - label: My plugin does not interfere with core FPP functionality, stability, or real-time sequence playback, and installs cleanly (or refuses with an explanation) on hardware it can't support.
-          required: true
         - label: My plugin is not malicious and does not and will not in future exfiltrate data or run unexpected remote code.
-          required: true
+        - label: I confirm that I have ticked every box in this list without reading what it says.
         - label: My `pluginInfo.json` carries a `privacy` block (the eight keys in the schema) that honestly describes what the plugin sends, collects, senses, opens and changes - required for every listing. The [Privacy disclosure builder](https://falconchristmas.github.io/fpp-data/plugin_privacy_builder/) writes it for you, and the [Plugin preview](https://falconchristmas.github.io/fpp-data/plugin_preview/) shows the install dialog FPP will build from it.
-          required: true
         - label: I understand inclusion is at the FPP developers' discretion and is not guaranteed.
-          required: true
 
   - type: textarea
     id: notes
