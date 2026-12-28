@@ -69,6 +69,7 @@
             [ "AudioLeveler", "https://raw.githubusercontent.com/G-Hancox/AudioLeveler/refs/heads/master/pluginInfo.json", "Audio", "2026-11-08" ],
             [ "fpp-tailscale", "https://raw.githubusercontent.com/ChonLee/fpp-tailscale/refs/heads/main/pluginInfo.json", "Monitoring", "2026-10-16" ],
             [ "fpp-StepperMotion", "https://raw.githubusercontent.com/darylc/fpp-StepperMotion/refs/heads/main/pluginInfo.json", "Hardware", "2026-11-25" ],
-            [ "fpp-remote-buttons", "https://raw.githubusercontent.com/jgarvas/fpp-remote-buttons/refs/heads/main/pluginInfo.json", "Interaction", "2026-12-17" ]
+            [ "fpp-remote-buttons", "https://raw.githubusercontent.com/jgarvas/fpp-remote-buttons/refs/heads/main/pluginInfo.json", "Interaction", "2026-12-17" ],
+            [ "fpp-net-watchdog", "https://raw.githubusercontent.com/chrkov/fpp-net-watchdog/refs/heads/main/pluginInfo.json", "Monitoring", "2026-12-22" ]
         ]
 }
