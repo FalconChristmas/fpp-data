@@ -172,6 +172,7 @@ jobs:
           # out of the intended command. Same class of fix as the "Comment + close"
           # step in remove-plugin-verify.yml.
           PLUGININFO_URL: ${{ steps.extract.outputs.plugininfo_url }}
+          ISSUE_BODY: ${{ github.event.issue.body }}   # raw form text, same reasoning
           # Same repo variable the fpp<major> new-major-release scan reads (daily-fpp-compat.yml,
           # new-major-release-scan.yml) - one place to bump when FPP cuts a new major, instead of
           # this workflow drifting out of sync with what "current" means.
@@ -220,7 +221,10 @@ jobs:
             // the authz step's already-correct (word-boundary, not substring) parse
             // rather than re-deriving it here - recomputing it independently is exactly
             // how this drifted out of sync and reintroduced the substring-match bug.
-            const isSubmitOverride = '${{ steps.authz.outputs.command }}' === 'submit';
+            // /submit overrides findings about the plugin, not an unfinished form.
+            const usedSubmit = '${{ steps.authz.outputs.command }}' === 'submit';
+            // Nor can it list a plugin whose pluginInfo.json couldn't be read.
+            const isSubmitOverride = usedSubmit && result.form_ok && !!result.repo_name;
 
             // repoName/repo/owner are derived server-side by scan_submission.py from
             // pluginInfo.json (authoritative), not taken from the issue body - surfaced
@@ -282,7 +286,11 @@ jobs:
               msg = ['### ✅ Automated plugin check: passed',
                      ''];
               if (fieldBlock) msg.push(...fieldBlock, '');
-              msg.push(`@${reporter} no blocking issues found. A maintainer will still review this by hand before it's added to \`pluginList.json\`.`);
+              msg.push(`@${reporter} no blocking issues found. A maintainer will still review this by hand before it's added to \`pluginList.json\`.`,
+                       '',
+                       'This check only finds what a script can recognise, and most plugins that pass it still need changes. ' +
+                       'While you wait, we strongly recommend going through the [self-review guide](https://github.com/FalconChristmas/fpp-plugin-Template/blob/master/PLUGIN_SELF_REVIEW.md), ' +
+                       'above all if an AI assistant wrote any of the plugin.');
             } else {
               msg = ['### 🛑 Automated plugin check: needs changes',
                      ''];
@@ -298,9 +306,18 @@ jobs:
                          `@${reporter} used \`/submit\` to flag this for maintainer review despite the findings above. ` +
                          'A human will take it from here.');
               } else {
-                msg.push('',
-                         'Push a fix to your repo, then comment `/recheck` here (no need to edit this issue) to re-run the scan. ' +
-                         'If you believe these checks are wrong and want a maintainer to look anyway, comment `/submit` instead.');
+                if (usedSubmit) {
+                  msg.push('', result.form_ok
+                    ? '`/submit` can\'t be used until your `pluginInfo.json` can be read.'
+                    : '`/submit` can\'t skip the boxes on the form. Please fix those first.');
+                }
+                // Form answers are fixed on this issue, plugin findings in the repo.
+                const formCodes = ['boxes-not-ticked', 'plugininfo-fetch'];
+                if (findings.some(f => f.severity !== 'optional' && !formCodes.includes(f.code))) {
+                  msg.push('',
+                           `Push a fix to your repo, then comment \`/recheck\` here${result.form_ok ? ' (no need to edit this issue)' : ''} to re-run the scan. ` +
+                           'If you believe these checks are wrong and want a maintainer to look anyway, comment `/submit` instead.');
+                }
                 // plugininfo-fetch/no-repo-url specifically mean we couldn't even resolve a
                 // repo from what was entered - that's not a "push a fix" situation (there's
                 // no real repo state to fix yet), it's much more often just a wrong/garbled
@@ -314,6 +331,10 @@ jobs:
                            'https://falconchristmas.github.io/fpp-data/submit_new_plugin/ instead of trying to fix it here.');
                 }
               }
+            }
+            if (result.boxes_not_read) {
+              msg.push('', '📝 You ticked the box that says you ticked every box without reading them. It won\'t hold ' +
+                           'up your submission, but please go back and read them.');
             }
             const optional = cloneFailed ? [] : findings.filter(f => f.severity === 'optional');
             if (optional.length) {
@@ -360,6 +381,44 @@ jobs:
             core.setOutput('repo_name', result.repo_name || '');
             core.setOutput('repo_url', result.repo_url || '');
             core.setOutput('duplicate_issues', (result.duplicate_issues || []).join(','));
+
+      - name: Put the submitter in the title, and what the plugin does at the top
+        # Only for the reader: a failure here must not hold up the listing PR below.
+        # The page that opens the issue can't know the submitter's GitHub username, so
+        # the title is finished here. These edits don't re-run this workflow, because
+        # GitHub ignores events made with GITHUB_TOKEN.
+        if: steps.authz.outputs.ok == 'true' && steps.comment.outcome == 'success'
+        continue-on-error: true
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const result = JSON.parse(fs.readFileSync('scan-result.json', 'utf8'));
+            const START = '<!-- about-plugin -->', END = '<!-- /about-plugin -->';
+            const { owner, repo } = context.repo;
+            const issue_number = context.payload.issue.number;
+            // Read it again: the submitter may have edited it while the check ran.
+            const { data: issue } = await github.rest.issues.get({ owner, repo, issue_number });
+
+            const update = {};
+            // Leave a title alone if someone has changed it to something else.
+            if (result.display_name && /^\[New plugin (request|submission)/i.test(issue.title)) {
+              const title = `[New plugin request] ${result.display_name} by ${issue.user.login}`;
+              if (title !== issue.title) update.title = title;
+            }
+            if (result.about) {
+              // scan_submission.py has made this text safe to show (plain_text()).
+              let form = issue.body || '';
+              const start = form.indexOf(START), end = form.indexOf(END);
+              if (start !== -1 && end > start) {
+                form = form.slice(0, start) + form.slice(end + END.length).replace(/^\s+/, '');
+              }
+              const body = `${START}\n${result.about}\n\n---\n${END}\n\n${form}`;
+              if (body !== issue.body) update.body = body;
+            }
+            if (Object.keys(update).length) {
+              await github.rest.issues.update({ owner, repo, issue_number, ...update });
+            }
 
       - name: Notify existing open request(s) for the same plugin
         # Only on a genuinely NEW issue -- an edit or /recheck on an existing one
@@ -460,6 +519,7 @@ jobs:
             // (same pattern as new-major-release-issue-recheck.yml's `<!-- plugin:... -->`).
             const lines = [`<!-- listing-pr repo:${repoName} issue:${issue_number} -->`,
                             `Adds \`${repoName}\` to \`pluginList.json\`, requested in #${issue_number}.`, ''];
+            if (result.about) lines.push(result.about, '');
             if (repoUrl) lines.push(`**Plugin repo:** ${repoUrl}`);
             if (plugininfoUrl) lines.push(`**pluginInfo.json:** ${plugininfoUrl}`);
             if (category) lines.push(`**Category:** ${category}`);
@@ -477,6 +537,9 @@ jobs:
               lines.push('**Registered owner:** could not be resolved from srcURL');
             }
             lines.push('');
+            if (result.boxes_not_read) {
+              lines.push('📝 **For the reviewer:** the submitter ticked the box that says they ticked every box without reading them.', '');
+            }
             if (result.pass) {
               lines.push('✅ The automated plugin check passed - no blocking issues found.', '');
             } else {
@@ -504,7 +567,7 @@ jobs:
             let pr = existing.data[0];
             if (!pr) {
               const created = await github.rest.pulls.create({
-                owner, repo, title: `[Plugin] Add ${repoName}`, body, head: branch, base: 'master',
+                owner, repo, title: `[Plugin] Add ${repoName} by ${reporter}`, body, head: branch, base: 'master',
               });
               pr = created.data;
             } else {
