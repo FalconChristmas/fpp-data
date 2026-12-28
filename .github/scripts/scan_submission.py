@@ -152,6 +152,48 @@ def form_findings(body: str) -> list[tuple[str, str, str]]:
     return out
 
 
+def plain_text(value, limit: int = 1000) -> str:
+    """pluginInfo.json text made safe to show in an issue or PR body: one line, nothing
+    read as markdown, HTML, an @mention or a #reference. It must not be able to look like
+    a form heading, or like the marker and "Submitted by" line that
+    recheck-listing-pr.yml reads from the PR body."""
+    if not isinstance(value, str):
+        return ""
+    text = " ".join("".join(c if c.isprintable() else " " for c in value).split())
+    if len(text) > limit:
+        text = text[:limit - 3].rstrip() + "..."
+    text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    text = re.sub(r"([\\`*_\[\]~|])", r"\\\1", text)
+    return re.sub(r"([@#])(?=\w)", "\\1\u200b", text)
+
+
+def about_plugin(info) -> str:
+    """What the plugin does, in its author's words, for the top of the submission issue
+    and the listing PR. Empty if pluginInfo.json has no description."""
+    info = info if isinstance(info, dict) else {}
+    description = plain_text(info.get("description"))
+    if not description:
+        return ""
+    name = plain_text(info.get("name"), 80) or plain_text(info.get("repoName"), 80)
+    lines = [f"**What {name or 'this plugin'} does** (from its `pluginInfo.json`)", "", f"> {description}"]
+    privacy = info.get("privacy")
+    summary = plain_text(privacy.get("summary")) if isinstance(privacy, dict) else ""
+    if summary:
+        lines += ["", f"**Privacy summary:** {summary}"]
+    ranges = []
+    versions = info.get("versions")
+    for v in versions if isinstance(versions, list) else []:
+        low = plain_text(v.get("minFPPVersion"), 20) if isinstance(v, dict) else ""
+        if low:
+            high = plain_text(v.get("maxFPPVersion"), 20)
+            text = f"{low} and later" if high in ("", "0", "0.0") else f"{low} to {high}"
+            if text not in ranges:
+                ranges.append(text)
+    if ranges:
+        lines += ["", f"**FPP versions:** {', '.join(ranges[:6])}"]
+    return "\n".join(lines)
+
+
 CLONE_TIMEOUT = 60  # seconds
 
 # BEST_PRACTICE codes reported as OPTIONAL on a submission (see the verdict in main()).
@@ -361,6 +403,9 @@ def main():
         "owner": (resolved or gh)[0] if gh else None,
         "owner_confirmed": owner_confirmed,
         "repo_name": repo_name,
+        # One line, for the issue title.
+        "display_name": " ".join(str((info or {}).get("name") or repo_name or "").split())[:80],
+        "about": about_plugin(info),
         "repo_url": f"https://github.com/{gh[0]}/{gh[1]}" if gh else None,
         "duplicate_issues": duplicate_issues,
         "findings": [{"severity": s, "code": c, "message": m} for s, c, m in findings],

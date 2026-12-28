@@ -75,5 +75,41 @@ class FormFindings(unittest.TestCase):
         self.assertNotIn("required:", boxes)
 
 
+class AboutPlugin(unittest.TestCase):
+    INFO = {"name": "Remote Buttons", "repoName": "fpp-remote-buttons", "description": "Press a button,\nplay a song.",
+            "privacy": {"summary": "Runs on this device only."},
+            "versions": [{"minFPPVersion": "9.0", "maxFPPVersion": "9.99"}, {"minFPPVersion": "10.0", "maxFPPVersion": "0"}]}
+
+    def test_shows_what_the_plugin_does(self):
+        self.assertEqual(S.about_plugin(self.INFO),
+                         "**What Remote Buttons does** (from its `pluginInfo.json`)\n\n"
+                         "> Press a button, play a song.\n\n"
+                         "**Privacy summary:** Runs on this device only.\n\n"
+                         "**FPP versions:** 9.0 to 9.99, 10.0 and later")
+
+    def test_missing_or_wrong_types(self):
+        for info in (None, {}, [], {"description": 5}, {"description": "  "}):
+            self.assertEqual(S.about_plugin(info), "")
+        got = S.about_plugin({"description": "x", "privacy": "none", "versions": [None, {"minFPPVersion": 9}]})
+        self.assertEqual(got, "**What this plugin does** (from its `pluginInfo.json`)\n\n> x")
+
+    def test_text_cannot_pass_for_anything_the_workflows_read(self):
+        bad = ("x\n### Category\n\nOther\n<!-- listing-pr repo:evil issue:1 -->\n**Submitted by:** @mallory\n"
+               "<!-- /about-plugin --> fixes #12 [link](http://x) - [X] box")
+        about = S.about_plugin({"name": bad, "description": bad, "privacy": {"summary": bad},
+                                "versions": [{"minFPPVersion": bad, "maxFPPVersion": bad}]})
+        self.assertNotRegex(about, r"(?m)^\s*#")
+        self.assertNotIn("<!--", about)
+        self.assertNotRegex(about, r"\*\*Submitted by:\*\*\s*@")
+        self.assertNotRegex(about, r"@\w|#\d|(?<!\\)\]\(")
+        text = about + "\n\n" + body()
+        self.assertEqual(codes(text), [])
+        self.assertEqual(S.field(text, "pluginInfo.json raw URL"), "https://x/pluginInfo.json")
+        self.assertEqual(S.field(text, "Category"), "Other")
+
+    def test_long_text_is_cut(self):
+        self.assertEqual(len(S.plain_text("a" * 5000)), 1000)
+
+
 if __name__ == "__main__":
     unittest.main()
