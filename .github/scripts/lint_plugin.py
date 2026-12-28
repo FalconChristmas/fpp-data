@@ -21,6 +21,7 @@ Standalone:  python lint_plugin.py <plugin_dir> [repoName]
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
 import re
@@ -356,7 +357,7 @@ def _donation_reference_hits(root: str):
 
 
 _TELEMETRY_DOMAIN_RX = re.compile(
-    r'google-analytics\.com|googletagmanager\.com|gtag\s*\(|analytics\.google\.com'
+    r'google-analytics\.com|googletagmanager\.com|\bgtag\s*\(|analytics\.google\.com'
     r'|mixpanel\.com|mixpanel\.(?:init|track)\s*\('
     r'|segment\.(?:io|com)|analytics\.track\s*\('
     r'|amplitude\.com|posthog\.com'
@@ -645,6 +646,284 @@ def _blocking_sleep_in_hook_hits(root: str):
             scan.append((os.path.join(root, t), t, f" (the real script {rel} `exec`s into)"))
         for sp, srel, note in scan:
             yield from _hits_in(sp, srel, note)
+
+
+# --- Hooks that make fppd wait (guideline 2.5) -------------------------------
+#
+# _blocking_sleep_in_hook_hits() above only looks for a FLAT sleep written in
+# the hook itself. fppd is held just as long by a bounded `kill -0`/`sleep`
+# loop, a `systemctl stop` (returns only once the unit has exited), or either
+# of those one call away in a sourced library or a helper script, which is
+# where they turn up in practice (fpp-CrowdPlay preStop.sh -> cp_lib.sh
+# cp_stop_daemon(), fpp-data#313; clock-plugin-fpp preStop.sh `systemctl stop`,
+# #341; AirDefender callbacks.sh -> airdefender_start.sh, #303).
+
+# One `&` that backgrounds something: not `&&`, `2>&1`, `>&2` or `&>`.
+_LONE_AMP_RX = re.compile(r'(?<![&>|<\\])&(?![&>\d])')
+_HOOK_WAIT_RX = re.compile(
+    r'\bsleep\s+["\']?[0-9.$]'
+    r'|\bsystemctl\s+(?:-\S+\s+)*(?:stop|restart|try-restart)\b'
+    r'|\bsystemctl\s+(?:-\S+\s+)*disable\s+(?:-\S+\s+)*--now\b'
+    r'|\bservice\s+\S+\s+(?:stop|restart)\b'
+    r'|\btail\s+(?:-\S+\s+)*--pid\b'
+    r'|^\s*wait(?:\s|;|$)')
+_CMD_SPLIT_RX = re.compile(r';;?|&&|\|\|?|\b(?:then|do|else)\b|(?<=[\w"\'*])\)\s+')
+_CMD_LEAD = r'^\s*(?:(?:if|elif|while|until|time|!)\s+|[({]\s*)*'
+_SCRIPT_CALL_RX = re.compile(
+    _CMD_LEAD + r'(?P<run>(?:(?:exec|sudo|env|nice|nohup|setsid|source|\.|(?:/usr)?(?:/bin/)?(?:ba)?sh|timeout\s+\S+|\w+=\S*|-\S+)\s+)*)'
+    r'["\']?(?:\$\([^)]*\)|\$\{[^}]*\}|\$\w+|[\w./~-])*?(?P<name>[\w.-]+\.sh)\b')
+# `stop_daemon async`: the caller asked its helper not to wait. Taken at its word.
+_NO_WAIT_ARG_RX = re.compile(r'\b(?:async|background|bg|detach(?:ed)?|no-?_?wait|no-?_?block)\b', re.I)
+
+
+def _shell_code(line: str) -> str:
+    """`line` without a trailing shell comment (`${#x}` and `$#` are not one)."""
+    return re.sub(r'(^|\s)#.*$', r'\1', line)
+
+
+def _detached_lines(lines: list[str]) -> set[int]:
+    """0-based numbers of the lines that run in the background: `cmd &` (also
+    over `\\` continuations), a `( ... ) &` or `{ ... } &` block, and a
+    multi-line `bash -c '...' &`."""
+    out = set()
+    i = 0
+    while i < len(lines):
+        code = _shell_code(lines[i])
+        end = i
+        if re.search(r"\b(?:ba)?sh\s+-c\s+'[^']*$", code):
+            closer = re.compile(r"'")
+        elif re.match(r'^\s*\(\s*$', code):
+            closer = re.compile(r'^\s*\)')
+        elif re.match(r'^\s*\{\s*$', code):
+            closer = re.compile(r'^\s*\}')
+        else:
+            closer = None
+        if closer:
+            end = next((e for e in range(i + 1, min(len(lines), i + 60))
+                        if closer.search(_shell_code(lines[e]))), i)
+        last = end
+        while last + 1 < len(lines) and _shell_code(lines[last]).rstrip().endswith("\\"):
+            last += 1
+        if _LONE_AMP_RX.search(" ".join(_shell_code(l) for l in lines[end:last + 1])):
+            out.update(range(i, last + 1))
+            i = last + 1
+        else:
+            i += 1      # not detached: still look at what's inside the block
+    return out
+
+
+def _blank_heredocs(src: str) -> str:
+    """`src` with heredoc bodies emptied (line count kept): a unit file or config
+    a script writes out is data, not commands the script runs."""
+    out, end = [], None
+    for line in src.splitlines():
+        if end is not None:
+            if line.lstrip("\t") == end or line.strip() == end:
+                end = None
+            out.append("")
+            continue
+        out.append(line)
+        m = re.search(r'(?<!<)<<-?\s*(["\']?)([A-Za-z_]\w*)\1', _shell_code(line))
+        if m:
+            end = m.group(2)
+    return "\n".join(out)
+
+
+def _hook_entry_scripts(root: str) -> list[str]:
+    """Relpaths of the shell scripts fppd runs and waits for when it starts,
+    stops, or fires a callback. Python/PHP callbacks are not followed."""
+    out = [f"scripts/{h}.sh" for h in ("preStart", "postStart", "preStop", "postStop")]
+    out = [r for r in out if os.path.isfile(os.path.join(root, r))]
+    if os.path.isfile(os.path.join(root, "callbacks.sh")):
+        out.append("callbacks.sh")
+    elif re.match(r'#!.*\b(?:ba)?sh\b', _read(os.path.join(root, "callbacks"))):
+        out.append("callbacks")
+    return out
+
+
+def _other_case_branches(lines: list[str], arg: str) -> set[int]:
+    """0-based lines of the `case "$1" in` branches a script skips when it is
+    run as `ctl.sh <arg>`: `ctl.sh start` never reaches the wait in `stop)`."""
+    out, i = set(), 0
+    while i < len(lines):
+        if not re.match(r'^\s*case\s+"?\$\{?1\b[^\s]*\s+in\b', lines[i]):
+            i += 1
+            continue
+        depth, matches, taken = 1, None, False
+        for j in range(i + 1, len(lines)):
+            code = _shell_code(lines[j])
+            if re.match(r'^\s*case\b.*\bin\b', code) and not re.search(r'\besac\b', code):
+                depth += 1
+            elif re.match(r'^\s*esac\b', code):
+                depth -= 1
+                if depth == 0:
+                    break
+            elif depth == 1 and matches is None:
+                m = re.match(r'^\s*\(?([^()]+)\)', code)
+                if m:
+                    labels = [x.strip().strip("\"'") for x in m.group(1).split("|")]
+                    matches = not taken and any(fnmatch.fnmatchcase(arg, x) for x in labels)
+                    taken = taken or matches
+            if matches is False:
+                out.add(j)
+            if depth == 1 and re.search(r';;\s*$', code):
+                matches = None
+        i = j + 1
+    return out
+
+
+def _hook_sync_walk(root: str, entry: str):
+    """Yield (relpath, 0-based line, code) for every line fppd waits for when it
+    runs `entry`: the script itself, the functions it calls, and the plugin's
+    own scripts it sources or runs in the foreground. Static and name-based: a
+    script reached through a variable (`"$WORKER" stop`) is not followed."""
+    by_name = {}
+    for p in _iter_files(root, (".sh",)):
+        rel = os.path.relpath(p, root)
+        if not _skippable(rel):
+            by_name.setdefault(os.path.basename(rel), []).append(rel)
+    parsed = {}
+
+    def parse(rel):
+        if rel not in parsed:
+            src = _blank_heredocs(_read(os.path.join(root, rel)))
+            lines = src.splitlines()
+            parsed[rel] = (lines, _shell_functions(src), _detached_lines(lines))
+        return parsed[rel]
+
+    def resolve(name, caller):
+        c = by_name.get(name, [])
+        same = [r for r in c if os.path.dirname(r) == os.path.dirname(caller)]
+        return (same or c)[0] if len(same or c) == 1 else None
+
+    seen = set()
+
+    def walk(rel, span, scope, arg=None):
+        """span: (first, last) line of a function body, or None for top level.
+        arg: the literal first argument the script is run with, if there is one."""
+        if (rel, span, arg) in seen:
+            return
+        seen.add((rel, span, arg))
+        lines, funcs, detached = parse(rel)
+        if arg:
+            detached = detached | _other_case_branches(lines, arg)
+        for name, _b0, _b1, s, e in funcs:
+            scope.setdefault(name, (rel, (s, e)))
+        inner = [(s, e) for _n, _b0, _b1, s, e in funcs if span is None or (s, e) != span]
+        rng = range(len(lines)) if span is None else range(span[0], min(span[1] + 1, len(lines)))
+        for i in rng:
+            if i in detached or _is_comment_line(lines[i]):
+                continue
+            if any(s <= i <= e for s, e in inner if span is None or (s >= span[0] and e <= span[1])):
+                continue
+            code = _shell_code(lines[i])
+            if span is not None and i == span[0]:       # `foo() {` or `foo() { body; }`
+                code = code.partition("{")[2]
+            yield rel, i, code
+            for seg in _CMD_SPLIT_RX.split(code):
+                m = _SCRIPT_CALL_RX.match(seg or "")
+                if m and "FPPDIR" not in seg:
+                    target = resolve(m.group("name"), rel)
+                    if target and target != rel and not _NO_WAIT_ARG_RX.search(seg[m.end():]):
+                        sourced = re.search(r'(?:^|\s)(?:source|\.)\s+$', m.group("run"))
+                        a = re.match(r'["\']?\s+["\']?([A-Za-z][\w-]*)["\']?(?=\s|$|[;)])', seg[m.end():])
+                        yield from walk(target, None, scope if sourced else {},
+                                        a.group(1) if a and not sourced else None)
+                    continue
+                m = re.match(_CMD_LEAD + r'(\w+)(?=\s|$|[)}])', seg or "")
+                if m and m.group(1) in scope and not _NO_WAIT_ARG_RX.search(seg[m.end():]):
+                    yield from walk(*scope[m.group(1)], scope)
+
+    yield from walk(entry, None, {})
+
+
+def _hook_wait_hits(root: str):
+    """Yield (relpath, lineno, line, entry) for each place fppd is held by a
+    wait in a hook or shell callback, however short. A flat sleep already
+    reported by _blocking_sleep_in_hook_hits() is left to that finding."""
+    done = {(h[0], h[1]) for h in _blocking_sleep_in_hook_hits(root)}
+    for entry in _hook_entry_scripts(root):
+        for rel, i, code in _hook_sync_walk(root, entry):
+            if (rel, i + 1) in done or not _HOOK_WAIT_RX.search(code):
+                continue
+            if "--no-block" in code or re.match(r'^\s*(?:echo|printf|log\w*)\b', code):
+                continue
+            done.add((rel, i + 1))
+            yield rel, i + 1, code.strip(), entry
+
+
+def _service_outlives_fppd_hits(root: str):
+    """Yield (relpath, lineno, unit) for a plugin's own long-running systemd
+    service that is enabled at boot with nothing to stop it when fppd stops
+    (guideline 2.6's intent): no stop in a hook or callback, and the unit isn't
+    tied to fppd.service. Only units the plugin itself ships or writes; a
+    package's own service (mosquitto, smbd) and one-shot jobs are left alone."""
+    scripts = [p for d in ("", "scripts") for p in sorted(_iter_dir(os.path.join(root, d), ".sh"))]
+    texts = {os.path.relpath(p, root): _read(p) for p in scripts}
+    stop_rx = re.compile(r'\bsystemctl\b[^\n]*\b(?:stop|disable|kill)\b')
+    for entry in _hook_entry_scripts(root):
+        for _rel, _i, code in _hook_sync_walk(root, entry):
+            if stop_rx.search(code):
+                return
+        if stop_rx.search(_read(os.path.join(root, entry))):    # a detached stop still stops it
+            return
+    for ext in (".py", ".php", ".pl"):
+        if re.search(r'systemctl\b[^\n]*\b(?:stop|disable|kill)\b', _read(os.path.join(root, "callbacks" + ext))):
+            return
+    unit_files = {}
+    for p in _iter_files(root):
+        m = re.match(r'([\w@.-]+\.service)(?:\.(?:in|tmpl|template))?$', os.path.basename(p))
+        if m and not _skippable(os.path.relpath(p, root)):
+            unit_files[m.group(1)] = _read(p)
+    for rel, text in texts.items():
+        if os.path.basename(rel).startswith("fpp_uninstall"):
+            continue
+        names = dict(re.findall(r'(?m)^\s*(?:readonly\s+|local\s+)?(\w+)=["\']?([\w@.-]+)["\']?\s*(?:#.*)?$', text))
+        for i, line in enumerate(text.splitlines(), 1):
+            m = re.search(r'\bsystemctl\s+(?:-\S+\s+)*enable\s+([^;&|<>\n]+)', _shell_code(line))
+            if not m or _is_comment_line(line):
+                continue
+            args = re.sub(r'\$\{?(\w+)\}?', lambda v: names.get(v.group(1), v.group(0)), m.group(1))
+            for unit in re.findall(r'[\w@.-]+', args):
+                if unit.startswith("-") or unit.endswith((".timer", ".path", ".socket", ".target")):
+                    continue
+                unit = unit if unit.endswith(".service") else unit + ".service"
+                if unit in unit_files:
+                    body = unit_files[unit]
+                    if re.search(r'(?mi)^\s*Type\s*=\s*oneshot', body):
+                        continue
+                else:
+                    # written by a script: `cat > /etc/systemd/system/x.service <<EOF`
+                    path_rx = re.compile(r'/' + re.escape(unit) + r'\b')
+                    body = "\n".join(
+                        t for t in (re.sub(r'\$\{?(\w+)\}?', lambda v: names.get(v.group(1), v.group(0)), x)
+                                    for x in texts.values())
+                        if path_rx.search(t) and "[Service]" in t)
+                if not body or re.search(r'(?mi)^\s*(?:PartOf|BindsTo)\s*=[^\n]*\bfppd\b', body):
+                    continue
+                yield rel, i, unit
+
+
+def _iter_dir(path: str, ext: str):
+    """Full paths of the files directly in `path` with extension `ext`."""
+    try:
+        return [os.path.join(path, f) for f in os.listdir(path)
+                if f.endswith(ext) and os.path.isfile(os.path.join(path, f))]
+    except OSError:
+        return []
+
+
+def _menu_injects_hits(root: str):
+    """Yield (relpath, lineno, line) for a script or stylesheet in a menu file.
+    FPP's www/menu.inc includes these files while building the menu of every
+    page, so whatever they load runs in FPP's own pages, not the plugin's
+    (clock-plugin-fpp and After-Show-Hours-Radio both added a panel to the
+    Status page this way, fpp-data#341 and #347)."""
+    rx = re.compile(r'<script\b|<style\b|<link\b[^>]*\bstylesheet\b', re.I)
+    for name in ("menu.inc", "status_menu.inc", "content_menu.inc", "output_menu.inc", "help_menu.inc"):
+        for i, line in enumerate(_read(os.path.join(root, name)).splitlines(), 1):
+            if not _is_comment_line(line) and rx.search(line):
+                yield name, i, line.strip()
 
 
 def _unescaped_html_attr_hits(root: str, exts=(".php",)):
@@ -5206,6 +5485,15 @@ def lint_plugin_dir(root: str, repo_name: str | None = None, info: dict | None =
                    f"explicit new-tab pop-up) instead of a local page that silently navigates the "
                    f"current tab elsewhere"))
 
+    hit = next(iter(_menu_injects_hits(root)), None)
+    if hit:
+        out.append(Finding(BEST_PRACTICE, "menu-injects-into-fpp-pages",
+                   f"the menu file loads a script or stylesheet ({hit[0]}:{hit[1]}: `{hit[2]}`) - FPP "
+                   f"includes this file on its own pages, so the plugin changes pages that aren't "
+                   f"its own, and can break when FPP's page changes.\n"
+                   f"  - Only add menu entries in the menu file; load scripts and styles, and show "
+                   f"any status panel, on the plugin's own page"))
+
     # A first-run admin account seeded with a well-known default password
     # (admin/password/changeme/...) rather than a per-install random one. Forcing a
     # change on first login helps, but the well-known default is still live for
@@ -5480,9 +5768,38 @@ def lint_plugin_dir(root: str, repo_name: str | None = None, info: dict | None =
         out.append(Finding(BEST_PRACTICE, "blocking-sleep-in-hook",
                    f"unconditional sleep in a lifecycle hook ({hit[0]}:{hit[1]}{hit[3]}: `{hit[2]}`{also}) - this "
                    f"blocks fppd startup/shutdown for that long on every run.\n"
-                   f"  - If you're waiting on a background process, poll for the actual condition "
-                   f"(e.g. the PID file existing, or the port accepting connections) with a short "
-                   f"bounded retry loop instead of a flat sleep"))
+                   f"  - If you're waiting on a background process, move the wait into the background "
+                   f"too (e.g. `( while kill -0 \"$PID\"; do sleep 1; done; start_it ) &`) so the hook "
+                   f"returns at once. A shorter wait or a polling loop still makes fppd wait"))
+
+    # Any other wait in a hook or shell callback, however short, including one
+    # in a function or helper script the hook calls. Guideline 2.5 rules out
+    # polling as well as sleeping.
+    wait_hits = list(_hook_wait_hits(root))
+    if wait_hits:
+        rel, lineno, line, entry = wait_hits[0]
+        via = "" if rel == entry else f", reached from {entry}"
+        also = ("; also " + ", ".join(f"{h[0]}:{h[1]}" for h in wait_hits[1:4])
+                + (f" (+{len(wait_hits) - 4} more)" if len(wait_hits) > 4 else "")
+                if len(wait_hits) > 1 else "")
+        out.append(Finding(BEST_PRACTICE, "hook-makes-fppd-wait",
+                   f"a hook or callback waits before returning ({rel}:{lineno}{via}: `{line}`{also}) - "
+                   f"fppd waits for these scripts, so it is held for as long as they take, even if "
+                   f"that is only a second (guideline 2.5).\n"
+                   f"  - Return at once and let the slow part finish in the background: "
+                   f"`systemctl --no-block stop <unit>`, or send the signal and put the "
+                   f"wait-then-kill step in `( ... ) >/dev/null 2>&1 &`"))
+
+    svc_hits = list(_service_outlives_fppd_hits(root))
+    if svc_hits:
+        rel, lineno, _unit = svc_hits[0]
+        units = ", ".join(sorted({h[2] for h in svc_hits}))
+        out.append(Finding(BEST_PRACTICE, "service-outlives-fppd",
+                   f"enables a systemd service that nothing stops when fppd stops ({rel}:{lineno}: "
+                   f"{units}) - it keeps running while FPP is stopped (guideline 2.6).\n"
+                   f"  - Add `PartOf=fppd.service` to the unit and start it from `postStart.sh`, or "
+                   f"stop it from `preStop.sh` with `systemctl --no-block stop <unit>`. If it has to "
+                   f"run while FPP is stopped, say why in the README so a reviewer can decide"))
 
     # Re-running the plugin's OWN fpp_install.sh/fpp_upgrade.sh from inside a
     # start/stop hook is the same class as blocking-build-in-hook, just worse:
