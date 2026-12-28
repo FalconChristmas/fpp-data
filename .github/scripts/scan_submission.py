@@ -97,8 +97,8 @@ def already_listed(repo_name: str, plugin_list_path: str) -> bool:
 # submitter didn't read the boxes.
 TRAP_TEXT = "without reading what it says"
 HOW_TO_TICK = ("The boxes are in your own post at the top of this page, under **Acknowledgements** near its end: "
-               "click a box to change it. If that doesn't work, choose **Edit** from the `...` menu on your post, "
-               "change `[x]` to `[ ]` (or `[ ]` to `[x]`) on that line, and save. The check then runs again by itself.")
+               "click a box to tick it. If that doesn't work, choose **Edit** from the `...` menu on your post, "
+               "change `[ ]` to `[x]` on that line, and save. The check then runs again by itself.")
 
 
 def form_section(body: str, label: str) -> str | None:
@@ -109,27 +109,29 @@ def form_section(body: str, label: str) -> str | None:
     return m.group(1).strip() if m else None
 
 
-def form_findings(body: str) -> list[tuple[str, str, str]]:
-    """Answers on the submission form that need another look. GitHub can't check these:
-    the boxes aren't marked required, because that would give the trap away. Boxes the
-    issue doesn't have are skipped, so requests opened with an older form are not held up."""
-    out = []
-    ticked_trap, unticked = False, []
-    for mark, text in re.findall(r"^\s*[-*] \[([ xX])\] (.+?)\s*$", form_section(body, "Acknowledgements") or "", re.M):
-        if TRAP_TEXT in text:
-            ticked_trap = mark != " "
-        elif mark == " ":
-            unticked.append(text if len(text) <= 90 else text[:87].rstrip() + "...")
-    if ticked_trap:
-        out.append((BLOCKER, "boxes-not-read",
-                    "you ticked the box that says you ticked every box without reading it. Please read each "
-                    "one now, then untick that box. " + HOW_TO_TICK))
-    if unticked:
-        out.append((BLOCKER, "boxes-not-ticked",
-                    "these boxes on this issue aren't ticked: " + "; ".join(f'"{t}"' for t in unticked)
-                    + ". Tick each one that is true. If one isn't true, change the plugin first. " + HOW_TO_TICK))
+def _boxes(body: str) -> list[tuple[bool, str]]:
+    """(ticked, text) for each box under Acknowledgements."""
+    return [(mark != " ", text) for mark, text in
+            re.findall(r"^\s*[-*] \[([ xX])\] (.+?)\s*$", form_section(body, "Acknowledgements") or "", re.M)]
 
-    return out
+
+def trap_ticked(body: str) -> bool:
+    """True if the submitter ticked the trap box. It is noted on the issue and the listing
+    PR for the reviewer, and never holds up a submission."""
+    return any(ticked and TRAP_TEXT in text for ticked, text in _boxes(body))
+
+
+def form_findings(body: str) -> list[tuple[str, str, str]]:
+    """Boxes on the submission form that still need ticking. GitHub can't check these:
+    they aren't marked required, because that would give the trap away. Boxes the issue
+    doesn't have are skipped, so requests opened with an older form are not held up."""
+    unticked = [text if len(text) <= 90 else text[:87].rstrip() + "..."
+                for ticked, text in _boxes(body) if not ticked and TRAP_TEXT not in text]
+    if not unticked:
+        return []
+    return [(BLOCKER, "boxes-not-ticked",
+             "these boxes on this issue aren't ticked: " + "; ".join(f'"{t}"' for t in unticked)
+             + ". Tick each one that is true. If one isn't true, change the plugin first. " + HOW_TO_TICK)]
 
 
 def plain_text(value, limit: int = 1000) -> str:
@@ -247,7 +249,9 @@ def main():
 
     info, err = fetch_json(args.plugininfo_url)
     if err:
-        findings.append((BLOCKER, "plugininfo-fetch", f"cannot fetch pluginInfo.json: {err}"))
+        findings.append((BLOCKER, "plugininfo-fetch",
+            f"could not read your pluginInfo.json, so nothing else has been checked yet: {err}. If the file "
+            f"and its address are right, this is usually temporary: comment `/recheck` to try again."))
         info = {}
 
     if info:
@@ -276,7 +280,8 @@ def main():
     # repo slug (from srcURL/plugininfo-url) only if the JSON omits it - schema
     # validation above already blocks a submission with no repoName at all, so this
     # fallback just keeps clone/lint working in that already-failing case too.
-    repo_name = (info or {}).get("repoName") or (gh[1] if gh else None)
+    # Without the file the name isn't known, and a guess must not reach a listing PR.
+    repo_name = None if err else (info or {}).get("repoName") or (gh[1] if gh else None)
 
     # --- already listed? short-circuit EVERYTHING else below --------------------
     # Previously this was only caught much later, in add_plugin_entry.py, AFTER a full
@@ -301,6 +306,10 @@ def main():
     if already:
         findings.append((BLOCKER, "already-listed",
                           f"`{repo_name}` is already in pluginList.json - nothing to do here."))
+    elif err:
+        # The checks below would read the missing file as an empty one, and report
+        # faults the plugin doesn't have (fpp-data #352: "no privacy block" on a 503).
+        owner_confirmed = False
     else:
         # --- repo metadata (archived / issues-disabled / bugURL) ----------------
         if gh:
@@ -377,6 +386,7 @@ def main():
         # False when the form itself needs fixing. /submit doesn't override that: it is
         # for disagreeing with a finding about the plugin.
         "form_ok": not form,
+        "boxes_not_read": trap_ticked(os.environ.get("ISSUE_BODY", "")),
         "already_listed": already,
         "linted": linted,
         # The repo's owner on GitHub now (what the ownership check used), else the

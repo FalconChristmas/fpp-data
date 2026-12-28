@@ -223,7 +223,8 @@ jobs:
             // how this drifted out of sync and reintroduced the substring-match bug.
             // /submit overrides findings about the plugin, not an unfinished form.
             const usedSubmit = '${{ steps.authz.outputs.command }}' === 'submit';
-            const isSubmitOverride = usedSubmit && result.form_ok;
+            // Nor can it list a plugin whose pluginInfo.json couldn't be read.
+            const isSubmitOverride = usedSubmit && result.form_ok && !!result.repo_name;
 
             // repoName/repo/owner are derived server-side by scan_submission.py from
             // pluginInfo.json (authoritative), not taken from the issue body - surfaced
@@ -306,10 +307,12 @@ jobs:
                          'A human will take it from here.');
               } else {
                 if (usedSubmit) {
-                  msg.push('', '`/submit` can\'t skip the questions on the form. Please fix those first.');
+                  msg.push('', result.form_ok
+                    ? '`/submit` can\'t be used until your `pluginInfo.json` can be read.'
+                    : '`/submit` can\'t skip the boxes on the form. Please fix those first.');
                 }
                 // Form answers are fixed on this issue, plugin findings in the repo.
-                const formCodes = ['boxes-not-read', 'boxes-not-ticked'];
+                const formCodes = ['boxes-not-ticked', 'plugininfo-fetch'];
                 if (findings.some(f => f.severity !== 'optional' && !formCodes.includes(f.code))) {
                   msg.push('',
                            `Push a fix to your repo, then comment \`/recheck\` here${result.form_ok ? ' (no need to edit this issue)' : ''} to re-run the scan. ` +
@@ -328,6 +331,10 @@ jobs:
                            'https://falconchristmas.github.io/fpp-data/submit_new_plugin/ instead of trying to fix it here.');
                 }
               }
+            }
+            if (result.boxes_not_read) {
+              msg.push('', '📝 You ticked the box that says you ticked every box without reading them. It won\'t hold ' +
+                           'up your submission, but please go back and read them.');
             }
             const optional = cloneFailed ? [] : findings.filter(f => f.severity === 'optional');
             if (optional.length) {
@@ -530,6 +537,9 @@ jobs:
               lines.push('**Registered owner:** could not be resolved from srcURL');
             }
             lines.push('');
+            if (result.boxes_not_read) {
+              lines.push('📝 **For the reviewer:** the submitter ticked the box that says they ticked every box without reading them.', '');
+            }
             if (result.pass) {
               lines.push('✅ The automated plugin check passed - no blocking issues found.', '');
             } else {

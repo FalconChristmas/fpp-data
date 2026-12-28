@@ -5,11 +5,18 @@ Run from .github/scripts:  python -m unittest test_scan_submission
 
 from __future__ import annotations
 
+import contextlib
+import io
+import json
 import os
 import sys
+import tempfile
 import unittest
+import urllib.error
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import lib_plugin_schema as L  # noqa: E402
 import scan_submission as S  # noqa: E402
 
 FORM = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "ISSUE_TEMPLATE", "plugin-submission.yml")
@@ -33,9 +40,11 @@ class FormFindings(unittest.TestCase):
         self.assertEqual(codes(body()), [])
         self.assertEqual(codes(body().replace("\n", "\r\n")), [])
 
-    def test_trap_ticked(self):
-        self.assertEqual(codes(body(trap="X")), ["boxes-not-read"])
-        self.assertEqual(codes(body(trap="x")), ["boxes-not-read"])
+    def test_trap_is_noted_but_holds_nothing_up(self):
+        for mark, want in (("X", True), ("x", True), (" ", False)):
+            self.assertEqual(S.trap_ticked(body(trap=mark)), want)
+            self.assertEqual(codes(body(trap=mark)), [])
+        self.assertFalse(S.trap_ticked(""))
 
     def test_real_box_unticked(self):
         self.assertEqual(codes(body(real=" ")), ["boxes-not-ticked"])
@@ -52,6 +61,42 @@ class FormFindings(unittest.TestCase):
         # A required box gets a red asterisk, which would give the trap away.
         boxes = form[form.index("id: acknowledgements"):form.index("id: notes")]
         self.assertNotIn("required:", boxes)
+
+
+class Unreadable(unittest.TestCase):
+    URL = "https://raw.githubusercontent.com/me/fpp-x/refs/heads/main/pluginInfo.json"
+
+    def test_only_says_it_could_not_be_read(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, "r.json")
+            argv = ["x", "--plugininfo-url", self.URL, "--schema", "none", "--target-major", "10",
+                    "--reporter", "someone-else", "--out", out]
+            with mock.patch.object(sys, "argv", argv), mock.patch.object(S, "fetch_json", return_value=(None, "HTTP 503")), \
+                    mock.patch.object(S, "gh_get_repo", side_effect=AssertionError("must not carry on")), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                S.main()
+            with open(out, encoding="utf-8") as f:
+                result = json.load(f)
+        self.assertEqual([f["code"] for f in result["findings"]], ["plugininfo-fetch"])
+        self.assertFalse(result["pass"])
+        self.assertIsNone(result["repo_name"])   # so no listing PR can open
+
+    def fetch(self, *answers):
+        with mock.patch.object(L.urllib.request, "urlopen", side_effect=answers) as opened, \
+                mock.patch.object(L.time, "sleep"):
+            return L.fetch_json(self.URL), opened.call_count
+
+    def http(self, code):
+        return urllib.error.HTTPError(self.URL, code, "x", None, None)
+
+    def test_a_brief_failure_is_tried_again(self):
+        self.assertEqual(self.fetch(self.http(503), TimeoutError(), io.BytesIO(b'{"a": 1}')), (({"a": 1}, None), 3))
+        (data, err), tries = self.fetch(*[self.http(503)] * 3)
+        self.assertEqual((data, tries), (None, 3))
+        self.assertIn("HTTP 503", err)
+
+    def test_a_missing_file_is_not(self):
+        self.assertEqual(self.fetch(self.http(404))[1], 1)
 
 
 class AboutPlugin(unittest.TestCase):
