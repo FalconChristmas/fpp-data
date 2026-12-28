@@ -21,11 +21,16 @@ body:
   - type: markdown
     attributes:
       value: >
-        **Have you tested and reviewed your own plugin?** The ten-minute
-        [life-cycle test](https://github.com/FalconChristmas/fpp-plugin-Template/blob/master/PLUGIN_GUIDELINES.md#15-test-it-on-a-real-player)
-        is required. The
-        [self-review guide](https://github.com/FalconChristmas/fpp-plugin-Template/blob/master/PLUGIN_SELF_REVIEW.md)
-        is strongly recommended, above all if an AI assistant wrote any of the plugin.
+        **Please don't submit your plugin until you have tested it on a real player.** That means
+        updating it, reinstalling it, uninstalling it, restarting FPP, and starting with no network.
+        The [life-cycle test](https://github.com/FalconChristmas/fpp-plugin-Template/blob/master/PLUGIN_GUIDELINES.md#15-test-it-on-a-real-player)
+        takes about ten minutes and lists what to look for. If you haven't done it yet, please come
+        back when you have.
+
+
+        We also strongly recommend the
+        [self-review guide](https://github.com/FalconChristmas/fpp-plugin-Template/blob/master/PLUGIN_SELF_REVIEW.md),
+        above all if an AI assistant wrote any of the plugin.
 
   # No "GitHub repo" field: a prior version of this form had one, purely so a
   # maintainer skimming the issue would see a clickable repo link immediately. But an
@@ -119,26 +124,6 @@ body:
       label: Tested on the current nightly build
       description: The exact version FPP shows, and the hardware you used.
       placeholder: "10.x-master-123-gabc1234 on a Raspberry Pi 5"
-    validations:
-      required: true
-
-  # The numbered lines are pre-filled, so GitHub counts this field as answered even when
-  # it's untouched. scan_submission.py's form_findings() checks each step has an answer;
-  # its LIFE_CYCLE_STEPS must match the numbering here and in PLUGIN_GUIDELINES.md 15.
-  - type: textarea
-    id: life_cycle
-    attributes:
-      label: Life-cycle test results
-      description: >
-        Do the [life-cycle test](https://github.com/FalconChristmas/fpp-plugin-Template/blob/master/PLUGIN_GUIDELINES.md#15-test-it-on-a-real-player)
-        on a real player, then say **what you saw** at each step, not just "pass". If a step
-        doesn't apply to your plugin, say why.
-      value: |
-        1. Update while running, then Stop:
-        2. Reinstall while on:
-        3. Stop and start FPP:
-        4. Uninstall, then install:
-        5. Start with no network:
     validations:
       required: true
 

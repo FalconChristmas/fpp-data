@@ -306,10 +306,10 @@ jobs:
                          'A human will take it from here.');
               } else {
                 if (usedSubmit) {
-                  msg.push('', '`/submit` can\'t skip the questions on the form. Please finish those first.');
+                  msg.push('', '`/submit` can\'t skip the questions on the form. Please fix those first.');
                 }
                 // Form answers are fixed on this issue, plugin findings in the repo.
-                const formCodes = ['boxes-not-read', 'boxes-not-ticked', 'life-cycle-results'];
+                const formCodes = ['boxes-not-read', 'boxes-not-ticked'];
                 if (findings.some(f => f.severity !== 'optional' && !formCodes.includes(f.code))) {
                   msg.push('',
                            `Push a fix to your repo, then comment \`/recheck\` here${result.form_ok ? ' (no need to edit this issue)' : ''} to re-run the scan. ` +

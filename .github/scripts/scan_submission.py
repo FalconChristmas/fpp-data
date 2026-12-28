@@ -96,8 +96,6 @@ def already_listed(repo_name: str, plugin_list_path: str) -> bool:
 # The trap box on the submission form (plugin-submission.yml): ticking it says the
 # submitter didn't read the boxes.
 TRAP_TEXT = "without reading what it says"
-LIFE_CYCLE_STEPS = 5
-_BARE_ANSWER_RX = re.compile(r"(?:pass(?:ed|es)?|ok(?:ay)?|yes|y|done|good|fine|works?|worked|tested|[\W_]*)[\s.!]*", re.I)
 
 
 def form_section(body: str, label: str) -> str | None:
@@ -110,8 +108,7 @@ def form_section(body: str, label: str) -> str | None:
 
 def form_findings(body: str) -> list[tuple[str, str, str]]:
     """Answers on the submission form that need another look. GitHub can't check these:
-    the boxes aren't marked required (that would give the trap away), and the life-cycle
-    field comes pre-filled. Fields the issue doesn't have are skipped, so requests
+    the boxes aren't marked required, because that would give the trap away. Fields the issue doesn't have are skipped, so requests
     opened with an older form are not held up."""
     out = []
     ticked_trap, unticked = False, []
@@ -130,25 +127,6 @@ def form_findings(body: str) -> list[tuple[str, str, str]]:
                     + ". Tick each one that is true, and the check runs again by itself. If one isn't "
                       "true, change the plugin first."))
 
-    results = form_section(body, "Life-cycle test results")
-    if results is not None:
-        answers, step = {}, None
-        for line in results.splitlines():
-            m = re.match(r"\s*(\d)[.)]\s*(.*)", line)
-            if m and 1 <= int(m.group(1)) <= LIFE_CYCLE_STEPS:
-                step = int(m.group(1))
-                # the pre-filled label ends at the first colon; without one it's all answer
-                label, colon, rest = m.group(2).partition(":")
-                answers[step] = rest if colon else label
-            elif step:
-                answers[step] += " " + line
-        missing = [str(n) for n in range(1, LIFE_CYCLE_STEPS + 1)
-                   if _BARE_ANSWER_RX.fullmatch(answers.get(n, "").strip())]
-        if missing:
-            out.append((BLOCKER, "life-cycle-results",
-                        f"the life-cycle test results don't say what you saw for step{'s' if len(missing) > 1 else ''} "
-                        f"{', '.join(missing)}. Do each step on a real player, then edit this issue and describe "
-                        f"what happened, not just \"pass\". If a step doesn't apply, say why."))
     return out
 
 

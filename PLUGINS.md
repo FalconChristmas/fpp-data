@@ -20,8 +20,8 @@ own rules and data format.
 - **Test it** on the latest released FPP **and** the current nightly build.
 - **Run the life-cycle test** in
   [`PLUGIN_GUIDELINES.md` §15](https://github.com/FalconChristmas/fpp-plugin-Template/blob/master/PLUGIN_GUIDELINES.md#15-test-it-on-a-real-player)
-  on a real player. The submission form asks what you saw at each step. It takes about ten
-  minutes and is **required**.
+  on a real player. It takes about ten minutes and is **required**: please don't
+  submit until you have done it.
 - **Review your own plugin** with
   [`PLUGIN_SELF_REVIEW.md`](https://github.com/FalconChristmas/fpp-plugin-Template/blob/master/PLUGIN_SELF_REVIEW.md).
   It's **strongly recommended**, above all
