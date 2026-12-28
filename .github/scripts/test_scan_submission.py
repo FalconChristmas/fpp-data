@@ -64,7 +64,7 @@ class AboutPlugin(unittest.TestCase):
                          "**What Remote Buttons does** (from its `pluginInfo.json`)\n\n"
                          "> Press a button, play a song.\n\n"
                          "**Privacy summary:** Runs on this device only.\n\n"
-                         "**FPP versions:** 9.0 to 9.99, 10.0 and later")
+                         "**FPP versions:** 9.0 to 9.99, 10.0 to 10.x")
 
     def test_missing_or_wrong_types(self):
         for info in (None, {}, [], {"description": 5}, {"description": "  "}):

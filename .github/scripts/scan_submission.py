@@ -96,6 +96,9 @@ def already_listed(repo_name: str, plugin_list_path: str) -> bool:
 # The trap box on the submission form (plugin-submission.yml): ticking it says the
 # submitter didn't read the boxes.
 TRAP_TEXT = "without reading what it says"
+HOW_TO_TICK = ("The boxes are in your own post at the top of this page, under **Acknowledgements** near its end: "
+               "click a box to change it. If that doesn't work, choose **Edit** from the `...` menu on your post, "
+               "change `[x]` to `[ ]` (or `[ ]` to `[x]`) on that line, and save. The check then runs again by itself.")
 
 
 def form_section(body: str, label: str) -> str | None:
@@ -108,8 +111,8 @@ def form_section(body: str, label: str) -> str | None:
 
 def form_findings(body: str) -> list[tuple[str, str, str]]:
     """Answers on the submission form that need another look. GitHub can't check these:
-    the boxes aren't marked required, because that would give the trap away. Fields the issue doesn't have are skipped, so requests
-    opened with an older form are not held up."""
+    the boxes aren't marked required, because that would give the trap away. Boxes the
+    issue doesn't have are skipped, so requests opened with an older form are not held up."""
     out = []
     ticked_trap, unticked = False, []
     for mark, text in re.findall(r"^\s*[-*] \[([ xX])\] (.+?)\s*$", form_section(body, "Acknowledgements") or "", re.M):
@@ -120,12 +123,11 @@ def form_findings(body: str) -> list[tuple[str, str, str]]:
     if ticked_trap:
         out.append((BLOCKER, "boxes-not-read",
                     "you ticked the box that says you ticked every box without reading it. Please read each "
-                    "one now, then untick that box on this issue. The check runs again by itself."))
+                    "one now, then untick that box. " + HOW_TO_TICK))
     if unticked:
         out.append((BLOCKER, "boxes-not-ticked",
                     "these boxes on this issue aren't ticked: " + "; ".join(f'"{t}"' for t in unticked)
-                    + ". Tick each one that is true, and the check runs again by itself. If one isn't "
-                      "true, change the plugin first."))
+                    + ". Tick each one that is true. If one isn't true, change the plugin first. " + HOW_TO_TICK))
 
     return out
 
@@ -164,7 +166,8 @@ def about_plugin(info) -> str:
         low = plain_text(v.get("minFPPVersion"), 20) if isinstance(v, dict) else ""
         if low:
             high = plain_text(v.get("maxFPPVersion"), 20)
-            text = f"{low} and later" if high in ("", "0", "0.0") else f"{low} to {high}"
+            # FPP keeps an open-ended range within the major version it starts in.
+            text = f"{low} to {high if high not in ('', '0', '0.0') else low.split('.')[0] + '.x'}"
             if text not in ranges:
                 ranges.append(text)
     if ranges:
