@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -91,6 +92,90 @@ def already_listed(repo_name: str, plugin_list_path: str) -> bool:
     except (OSError, ValueError):
         return False
     return any(e and e[0].lower() == repo_name.lower() for e in entries if isinstance(e, list))
+
+# The trap box on the submission form (plugin-submission.yml): ticking it says the
+# submitter didn't read the boxes.
+TRAP_TEXT = "without reading what it says"
+HOW_TO_TICK = ("The boxes are in your own post at the top of this page, under **Acknowledgements** near its end: "
+               "click a box to tick it. If that doesn't work, choose **Edit** from the `...` menu on your post, "
+               "change `[ ]` to `[x]` on that line, and save. The check then runs again by itself.")
+
+
+def form_section(body: str, label: str) -> str | None:
+    """All the text under the form's '### <label>' heading, or None if the issue has
+    no such heading (it was opened with an older form)."""
+    m = re.search(r"^###[ \t]+" + re.escape(label) + r"[ \t]*$(.*?)(?=^###[ \t]|\Z)",
+                  (body or "").replace("\r\n", "\n"), re.M | re.S)
+    return m.group(1).strip() if m else None
+
+
+def _boxes(body: str) -> list[tuple[bool, str]]:
+    """(ticked, text) for each box under Acknowledgements."""
+    return [(mark != " ", text) for mark, text in
+            re.findall(r"^\s*[-*] \[([ xX])\] (.+?)\s*$", form_section(body, "Acknowledgements") or "", re.M)]
+
+
+def trap_ticked(body: str) -> bool:
+    """True if the submitter ticked the trap box. It is noted on the issue and the listing
+    PR for the reviewer, and never holds up a submission."""
+    return any(ticked and TRAP_TEXT in text for ticked, text in _boxes(body))
+
+
+def form_findings(body: str) -> list[tuple[str, str, str]]:
+    """Boxes on the submission form that still need ticking. GitHub can't check these:
+    they aren't marked required, because that would give the trap away. Boxes the issue
+    doesn't have are skipped, so requests opened with an older form are not held up."""
+    unticked = [text if len(text) <= 90 else text[:87].rstrip() + "..."
+                for ticked, text in _boxes(body) if not ticked and TRAP_TEXT not in text]
+    if not unticked:
+        return []
+    return [(BLOCKER, "boxes-not-ticked",
+             "these boxes on this issue aren't ticked: " + "; ".join(f'"{t}"' for t in unticked)
+             + ". Tick each one that is true. If one isn't true, change the plugin first. " + HOW_TO_TICK)]
+
+
+def plain_text(value, limit: int = 1000) -> str:
+    """pluginInfo.json text made safe to show in an issue or PR body: one line, nothing
+    read as markdown, HTML, an @mention or a #reference. It must not be able to look like
+    a form heading, or like the marker and "Submitted by" line that
+    recheck-listing-pr.yml reads from the PR body."""
+    if not isinstance(value, str):
+        return ""
+    text = " ".join("".join(c if c.isprintable() else " " for c in value).split())
+    if len(text) > limit:
+        text = text[:limit - 3].rstrip() + "..."
+    text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    text = re.sub(r"([\\`*_\[\]~|])", r"\\\1", text)
+    return re.sub(r"([@#])(?=\w)", "\\1\u200b", text)
+
+
+def about_plugin(info) -> str:
+    """What the plugin does, in its author's words, for the top of the submission issue
+    and the listing PR. Empty if pluginInfo.json has no description."""
+    info = info if isinstance(info, dict) else {}
+    description = plain_text(info.get("description"))
+    if not description:
+        return ""
+    name = plain_text(info.get("name"), 80) or plain_text(info.get("repoName"), 80)
+    lines = [f"**What {name or 'this plugin'} does** (from its `pluginInfo.json`)", "", f"> {description}"]
+    privacy = info.get("privacy")
+    summary = plain_text(privacy.get("summary")) if isinstance(privacy, dict) else ""
+    if summary:
+        lines += ["", f"**Privacy summary:** {summary}"]
+    ranges = []
+    versions = info.get("versions")
+    for v in versions if isinstance(versions, list) else []:
+        low = plain_text(v.get("minFPPVersion"), 20) if isinstance(v, dict) else ""
+        if low:
+            high = plain_text(v.get("maxFPPVersion"), 20)
+            # FPP keeps an open-ended range within the major version it starts in.
+            text = f"{low} to {high if high not in ('', '0', '0.0') else low.split('.')[0] + '.x'}"
+            if text not in ranges:
+                ranges.append(text)
+    if ranges:
+        lines += ["", f"**FPP versions:** {', '.join(ranges[:6])}"]
+    return "\n".join(lines)
+
 
 CLONE_TIMEOUT = 60  # seconds
 
@@ -158,11 +243,15 @@ def main():
     args = ap.parse_args()
 
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
-    findings = []  # (severity, code, message)
+    # The issue body comes through the environment: it is raw text from the form.
+    form = form_findings(os.environ.get("ISSUE_BODY", ""))
+    findings = list(form)  # (severity, code, message)
 
     info, err = fetch_json(args.plugininfo_url)
     if err:
-        findings.append((BLOCKER, "plugininfo-fetch", f"cannot fetch pluginInfo.json: {err}"))
+        findings.append((BLOCKER, "plugininfo-fetch",
+            f"could not read your pluginInfo.json, so nothing else has been checked yet: {err}. If the file "
+            f"and its address are right, this is usually temporary: comment `/recheck` to try again."))
         info = {}
 
     if info:
@@ -191,7 +280,8 @@ def main():
     # repo slug (from srcURL/plugininfo-url) only if the JSON omits it - schema
     # validation above already blocks a submission with no repoName at all, so this
     # fallback just keeps clone/lint working in that already-failing case too.
-    repo_name = (info or {}).get("repoName") or (gh[1] if gh else None)
+    # Without the file the name isn't known, and a guess must not reach a listing PR.
+    repo_name = None if err else (info or {}).get("repoName") or (gh[1] if gh else None)
 
     # --- already listed? short-circuit EVERYTHING else below --------------------
     # Previously this was only caught much later, in add_plugin_entry.py, AFTER a full
@@ -216,6 +306,10 @@ def main():
     if already:
         findings.append((BLOCKER, "already-listed",
                           f"`{repo_name}` is already in pluginList.json - nothing to do here."))
+    elif err:
+        # The checks below would read the missing file as an empty one, and report
+        # faults the plugin doesn't have (fpp-data #352: "no privacy block" on a 503).
+        owner_confirmed = False
     else:
         # --- repo metadata (archived / issues-disabled / bugURL) ----------------
         if gh:
@@ -289,6 +383,10 @@ def main():
 
     result = {
         "pass": not blocking,
+        # False when the form itself needs fixing. /submit doesn't override that: it is
+        # for disagreeing with a finding about the plugin.
+        "form_ok": not form,
+        "boxes_not_read": trap_ticked(os.environ.get("ISSUE_BODY", "")),
         "already_listed": already,
         "linted": linted,
         # The repo's owner on GitHub now (what the ownership check used), else the
@@ -296,6 +394,9 @@ def main():
         "owner": (resolved or gh)[0] if gh else None,
         "owner_confirmed": owner_confirmed,
         "repo_name": repo_name,
+        # One line, for the issue title.
+        "display_name": " ".join(str((info or {}).get("name") or repo_name or "").split())[:80],
+        "about": about_plugin(info),
         "repo_url": f"https://github.com/{gh[0]}/{gh[1]}" if gh else None,
         "duplicate_issues": duplicate_issues,
         "findings": [{"severity": s, "code": c, "message": m} for s, c, m in findings],

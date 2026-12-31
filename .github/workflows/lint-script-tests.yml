@@ -1,4 +1,5 @@
-# Runs the linter's own unit tests (test_lint_plugin.py, test_lint_privacy.py)
+# Runs the linter's own unit tests (test_lint_plugin.py, test_lint_privacy.py) and
+# the submission form's (test_scan_submission.py)
 # on every PR or push that touches the automation scripts, so a regression in a
 # lint rule is caught here rather than on the next real plugin submission scan.
 #
@@ -14,12 +15,14 @@ on:
     paths:
       - ".github/scripts/**"
       - ".github/schema/**"
+      - ".github/ISSUE_TEMPLATE/plugin-submission.yml"
       - ".github/workflows/lint-script-tests.yml"
   push:
     branches: [main, master]
     paths:
       - ".github/scripts/**"
       - ".github/schema/**"
+      - ".github/ISSUE_TEMPLATE/plugin-submission.yml"
       - ".github/workflows/lint-script-tests.yml"
 
 # Least-privilege: read the repo. Nothing else.
@@ -44,4 +47,4 @@ jobs:
       # -v so a failing test's name is visible in the step log without expanding.
       - name: Run unit tests
         working-directory: .github/scripts
-        run: python -m unittest -v test_lint_plugin test_lint_privacy
+        run: python -m unittest -v test_lint_plugin test_lint_privacy test_scan_submission
