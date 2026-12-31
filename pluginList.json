@@ -71,6 +71,7 @@
             [ "fpp-StepperMotion", "https://raw.githubusercontent.com/darylc/fpp-StepperMotion/refs/heads/main/pluginInfo.json", "Hardware", "2026-11-25" ],
             [ "fpp-remote-buttons", "https://raw.githubusercontent.com/jgarvas/fpp-remote-buttons/refs/heads/main/pluginInfo.json", "Interaction", "2026-12-17" ],
             [ "fpp-net-watchdog", "https://raw.githubusercontent.com/chrkov/fpp-net-watchdog/refs/heads/main/pluginInfo.json", "Monitoring", "2026-12-22" ],
-            [ "fpp-CrowdPlay", "https://raw.githubusercontent.com/focusedonsound/fpp-CrowdPlay/refs/heads/master/pluginInfo.json", "Interaction", "2026-11-18" ]
+            [ "fpp-CrowdPlay", "https://raw.githubusercontent.com/focusedonsound/fpp-CrowdPlay/refs/heads/master/pluginInfo.json", "Interaction", "2026-11-18" ],
+            [ "fpp-FlightMatrix", "https://raw.githubusercontent.com/TurtleThumper/fpp-FlightMatrix/refs/heads/main/pluginInfo.json", "Messaging", "2026-12-26" ]
         ]
 }
