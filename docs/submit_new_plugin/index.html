@@ -74,6 +74,14 @@
     before submitting - they cover what's required for a listing to be accepted.
   </p>
 
+  <p>
+    <strong>Then test your plugin on a real player. Please don't submit it until you have.</strong> The ten-minute
+    <a href="https://github.com/FalconChristmas/fpp-plugin-Template/blob/master/PLUGIN_GUIDELINES.md#15-test-it-on-a-real-player" target="_blank" rel="noopener">life-cycle test</a> is required. The
+    <a href="https://github.com/FalconChristmas/fpp-plugin-Template/blob/master/PLUGIN_SELF_REVIEW.md" target="_blank" rel="noopener">self-review guide</a>
+    is strongly recommended, above all if an AI assistant wrote any of the plugin. Most plugins that pass the automated
+    check still need changes, and this is how to find them first.
+  </p>
+
   <p class="note">
     Your <strong>email is encrypted in this page, in your browser</strong>, before it goes anywhere.
     Only FPP maintainers can read it - it never appears publicly on the GitHub issue.
@@ -89,10 +97,13 @@
           on the issue: one confirms your contact token is well-formed, the other clones your
           repo and runs a check on your plugin. If it finds any issues it will let you know.</li>
       <li><strong>If the scan asks for changes</strong>, push a fix to your repo, then comment
-          <code>/recheck</code> on the issue to re-run it - no need to edit the issue itself.</li>
-      <li><strong>Once the checks pass, a maintainer still reviews it by hand</strong> -
-          category fit, description wording, and anything the automation can't judge - before
-          opening a pull request that adds your plugin to <code>pluginList.json</code>.</li>
+          <code>/recheck</code> on the issue to re-run it. If it asks about your answers on the form, edit the issue instead.</li>
+      <li><strong>Once the checks pass, a pull request is opened for you</strong> that adds your
+          plugin to <code>pluginList.json</code>, and the issue closes. The review carries on in
+          the pull request.</li>
+      <li><strong>A maintainer reviews the plugin by hand</strong> - they read the code, and may
+          install it on a player. Most plugins need changes at this stage. Push the fixes to your
+          repo and reply on the pull request.</li>
       <li><strong>Once that PR merges</strong>, your plugin appears in everyone's Plugin
           Manager straight away.</li>
     </ol>

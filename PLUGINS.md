@@ -18,6 +18,16 @@ own rules and data format.
 ## Before you submit
 
 - **Test it** on the latest released FPP **and** the current nightly build.
+- **Run the life-cycle test** in
+  [`PLUGIN_GUIDELINES.md` §15](https://github.com/FalconChristmas/fpp-plugin-Template/blob/master/PLUGIN_GUIDELINES.md#15-test-it-on-a-real-player)
+  on a real player. It takes about ten minutes and is **required**: please don't
+  submit until you have done it.
+- **Review your own plugin** with
+  [`PLUGIN_SELF_REVIEW.md`](https://github.com/FalconChristmas/fpp-plugin-Template/blob/master/PLUGIN_SELF_REVIEW.md).
+  It's **strongly recommended**, above all
+  if an AI assistant wrote any of the plugin: it has a section on what goes wrong
+  in AI-written plugins. Most plugins that pass the automated check still need
+  changes, and this is how to find them first.
 - **Include a license** in your repository.
 - **Avoid subscription-locked features** - plugins that require a paid
   subscription to unlock functionality are discouraged.
@@ -55,13 +65,15 @@ Within a minute or two, an automated plugin check runs and comments on your issu
   that make your plugin nicer to use and easier for maintainers to review.
 
 If the check reports Blocker or Best practice findings, push a fix to your repo
-and comment `/recheck` on the issue (no need to edit the issue itself) to re-run
-it. If you disagree with a finding, comment `/submit` instead to ask a maintainer
+and comment `/recheck` on the issue to re-run it. If it asks about your answers on
+the form, edit the issue instead, and the check re-runs by itself. If you disagree with a finding, comment `/submit` instead to ask a maintainer
 to look anyway.
 
 Once the check passes (or you `/submit` over it), this automatically opens a
-listing Pull Request adding your plugin to FPP's plugin list. A maintainer
-still reviews it by hand - category fit - before merging. Once merged, your
+listing Pull Request adding your plugin to FPP's plugin list, and closes the
+issue. The review carries on in the Pull Request: a maintainer reads the code and
+may install the plugin on a player. Most plugins need changes at this stage. Push
+the fixes to your repo and reply on the Pull Request. Once merged, your
 plugin appears in everyone's Plugin Manager.
 
 ## After your plugin is listed
