@@ -11,6 +11,7 @@ import json
 import os
 import random
 import re
+import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -115,15 +116,28 @@ def owner_ref(login: str) -> str:
 
 
 def fetch_json(url: str) -> tuple[Optional[Any], Optional[str]]:
-    """GET a URL and parse JSON. Returns (data, error). One is always None."""
-    try:
-        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-        with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT) as resp:
-            raw = resp.read().decode("utf-8", "replace")
-    except urllib.error.HTTPError as e:
-        return None, f"HTTP {e.code} fetching {url}"
-    except Exception as e:  # noqa: BLE001 - surface any network/parse issue to the report
-        return None, f"could not fetch {url}: {e}"
+    """GET a URL and parse JSON. Returns (data, error). One is always None.
+    A busy or failing server (429, 5xx) or a network error is tried again twice."""
+    raw = err = None
+    for wait in (2, 5, None):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+            with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT) as resp:
+                raw = resp.read().decode("utf-8", "replace")
+            break
+        except urllib.error.HTTPError as e:
+            err = f"HTTP {e.code} fetching {url}"
+            if e.code != 429 and e.code < 500:
+                break
+        except ValueError as e:   # not a usable URL: trying again can't help
+            err = f"could not fetch {url}: {e}"
+            break
+        except Exception as e:  # noqa: BLE001 - surface any network/parse issue to the report
+            err = f"could not fetch {url}: {e}"
+        if wait:
+            time.sleep(wait)
+    if raw is None:
+        return None, err
     try:
         return json.loads(raw), None
     except json.JSONDecodeError as e:

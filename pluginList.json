@@ -38,7 +38,6 @@
             [ "fpp-sumup", "https://raw.githubusercontent.com/PiSignage/fpp-sumup/refs/heads/master/pluginInfo.json", "Payments", "2025-06-05" ],
             [ "fpp-plugin-BackgroundMusic", "https://raw.githubusercontent.com/OnlineDynamic/BackgroundMusicFPP-Plugin/refs/heads/master/pluginInfo.json", "Audio", "2025-10-11" ],
             [ "FPP-Simple-Weather", "https://raw.githubusercontent.com/toddejohnson/FPP-Simple-Weather/refs/heads/main/pluginInfo.json", "Data Feeds", "2025-10-25" ],
-            [ "FPP-ZeroTier-Connector", "https://raw.githubusercontent.com/Evankemp07/ZeroTier-FppPlugin/refs/heads/master/pluginInfo.json", "Monitoring", "2025-11-14" ],
             [ "fpp-KFMT", "https://raw.githubusercontent.com/KulpLights/fpp-kfmt/main/pluginInfo.json", "Audio", "2026-03-05" ],
             [ "fpp-plugin-AdvancedStats", "https://raw.githubusercontent.com/OnlineDynamic/fpp-plugin-AdvancedStats/refs/heads/master/pluginInfo.json", "Monitoring", "2026-04-26" ],
             [ "fpp-AnnouncementAssistant", "https://raw.githubusercontent.com/focusedonsound/fpp-AnnouncementAssistant/refs/heads/main/pluginInfo.json", "Audio", "2026-05-21" ],
@@ -69,6 +68,10 @@
             [ "AudioLeveler", "https://raw.githubusercontent.com/G-Hancox/AudioLeveler/refs/heads/master/pluginInfo.json", "Audio", "2026-11-08" ],
             [ "fpp-tailscale", "https://raw.githubusercontent.com/ChonLee/fpp-tailscale/refs/heads/main/pluginInfo.json", "Monitoring", "2026-10-16" ],
             [ "fpp-StepperMotion", "https://raw.githubusercontent.com/darylc/fpp-StepperMotion/refs/heads/main/pluginInfo.json", "Hardware", "2026-11-25" ],
+            [ "fpp-remote-buttons", "https://raw.githubusercontent.com/jgarvas/fpp-remote-buttons/refs/heads/main/pluginInfo.json", "Interaction", "2026-12-17" ],
+            [ "fpp-net-watchdog", "https://raw.githubusercontent.com/chrkov/fpp-net-watchdog/refs/heads/main/pluginInfo.json", "Monitoring", "2026-12-22" ],
+            [ "fpp-CrowdPlay", "https://raw.githubusercontent.com/focusedonsound/fpp-CrowdPlay/refs/heads/master/pluginInfo.json", "Interaction", "2026-11-18" ],
+            [ "fpp-FlightMatrix", "https://raw.githubusercontent.com/TurtleThumper/fpp-FlightMatrix/refs/heads/main/pluginInfo.json", "Messaging", "2026-12-26" ],
             [ "fpp-RemoteAccess", "https://raw.githubusercontent.com/focusedonsound/fpp-RemoteAccess/refs/heads/master/pluginInfo.json", "Monitoring", "2026-12-27" ]
         ]
 }

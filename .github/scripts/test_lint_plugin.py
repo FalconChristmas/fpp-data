@@ -1322,6 +1322,15 @@ class CaseSensitiveFlags(unittest.TestCase):
                      "curl -sk https://example.com/x", "curl -fsSLk https://example.com/x"):
             self.assertTrue(self.tls(line), line)
 
+    def test_insecure_is_best_practice_and_mentions_the_allowed_setting(self):
+        with tempfile.TemporaryDirectory() as root:
+            os.makedirs(os.path.join(root, "scripts"))
+            with open(os.path.join(root, "scripts", "fetch.sh"), "w") as f:
+                f.write("#!/bin/bash\nset -e\ncurl -k https://192.168.1.5/x\n")
+            found = [f for f in L.lint_plugin_dir(root) if f.code == "tls-verify-disabled"]
+        self.assertEqual([f.severity for f in found], [L.BEST_PRACTICE])
+        self.assertIn("off by default", found[0].message)
+
     def test_k_as_an_argument_or_after_a_pipe_does_not_fire(self):
         for line in ("curl -obackup.tar https://example.com/x", "curl -s https://example.com/x | sort -k2",
                      "curl -H key:1 https://example.com/x-k"):
@@ -1336,6 +1345,160 @@ class CaseSensitiveFlags(unittest.TestCase):
         mic = L._PRIV_SENSOR_RX["microphone"]
         self.assertIsNone(mic.search("sox -D in.wav out.wav"))
         self.assertIsNotNone(mic.search("sox -d out.wav"))
+
+
+class HookMakesFppdWait(unittest.TestCase):
+    """hook-makes-fppd-wait: any wait fppd sits through in a hook or shell
+    callback, including one inside a sourced function or a helper script."""
+
+    LIB = ('stop_it() {\n'
+           '    kill -TERM "$1"\n'
+           '    if [[ "${2:-}" == "async" ]]; then\n'
+           "        setsid bash -c '\n"
+           '            for i in 1 2 3; do kill -0 "$1" || exit 0; sleep 0.5; done\n'
+           "        ' _ \"$1\" </dev/null >/dev/null 2>&1 &\n"
+           '    else\n'
+           '        for i in 1 2 3; do kill -0 "$1" || break; sleep 0.5; done\n'
+           '    fi\n'
+           '}\n')
+
+    def hits(self, files: dict):
+        with tempfile.TemporaryDirectory() as tmp:
+            write_tree(tmp, files)
+            return [(h[0], h[1], h[3]) for h in L._hook_wait_hits(tmp)]
+
+    def test_systemctl_stop_fires_and_no_block_is_silent(self):
+        # clock-plugin-fpp, fpp-data#341
+        self.assertEqual(self.hits({"scripts/preStop.sh": "#!/bin/bash\nsystemctl stop x.service\n"}),
+                         [("scripts/preStop.sh", 2, "scripts/preStop.sh")])
+        for ok in ("systemctl --no-block stop x.service", "systemctl stop --no-block x.service",
+                   "systemctl stop x.service &", "systemctl is-active x && true", "# systemctl stop x"):
+            self.assertEqual(self.hits({"scripts/preStop.sh": f"#!/bin/bash\n{ok}\n"}), [], ok)
+
+    def test_bounded_loop_in_hook_fires(self):
+        self.assertEqual(self.hits({"scripts/postStop.sh":
+            '#!/bin/bash\nfor i in 1 2 3; do\n    kill -0 "$P" || break\n    sleep 1\ndone\n'}),
+            [("scripts/postStop.sh", 4, "scripts/postStop.sh")])
+
+    def test_wait_in_sourced_function_fires(self):
+        # fpp-CrowdPlay, fpp-data#313
+        self.assertEqual(self.hits({"scripts/lib.sh": self.LIB, "scripts/preStop.sh":
+            '#!/bin/bash\nsource "${HERE}/lib.sh"\nstop_it "$PID"\n'}),
+            [("scripts/lib.sh", 8, "scripts/preStop.sh")])
+
+    def test_async_call_and_uncalled_function_are_silent(self):
+        for call in ('stop_it "$PID" async', '( stop_it "$PID" ) &', 'echo "stop_it"', ':'):
+            self.assertEqual(self.hits({"scripts/lib.sh": self.LIB, "scripts/preStop.sh":
+                f'#!/bin/bash\nsource "${{HERE}}/lib.sh"\n{call}\n'}), [], call)
+
+    def test_callbacks_helper_script(self):
+        # AirDefender, fpp-data#303: foreground fires, detached doesn't
+        start = "#!/bin/bash\npkill -f x\nfor _ in $(seq 1 10); do\n    pgrep -f x || break\n    sleep 0.1\ndone\n"
+        cb = '#!/bin/bash\ncase "$3" in\n    "startup") %s ;;\nesac\n'
+        self.assertEqual(self.hits({"scripts/start.sh": start,
+                                    "callbacks.sh": cb % 'bash "${DIR}/scripts/start.sh"'}),
+                         [("scripts/start.sh", 5, "callbacks.sh")])
+        self.assertEqual(self.hits({"scripts/start.sh": start, "callbacks.sh":
+            cb % 'setsid bash "${DIR}/scripts/start.sh" </dev/null >/dev/null 2>&1 &'}), [])
+
+    def test_ctl_script_follows_the_branch_it_is_called_with(self):
+        # fpp-plugin-greetings, fpp-data#331
+        ctl = ('#!/bin/bash\ncase "$1" in\n    start)\n        nohup x &\n        ;;\n'
+               '    stop)\n        for i in 1 2; do\n            sleep 0.2\n        done\n        ;;\nesac\n')
+        call = '#!/bin/bash\nbash "$(dirname "$0")/ctl.sh" %s\n'
+        self.assertEqual(self.hits({"scripts/ctl.sh": ctl, "scripts/postStart.sh": call % "start"}), [])
+        self.assertEqual(self.hits({"scripts/ctl.sh": ctl, "scripts/postStart.sh": call % "start",
+                                    "scripts/preStop.sh": call % "stop"}),
+                         [("scripts/ctl.sh", 8, "scripts/preStop.sh")])
+
+    def test_detached_block_and_heredoc_are_silent(self):
+        self.assertEqual(self.hits({"scripts/postStart.sh":
+            "#!/bin/bash\n(\n    sleep 20\n    start_it\n) </dev/null >/dev/null 2>&1 &\n"
+            "cat > /etc/x.service <<EOF\nExecStartPre=/bin/sleep 8\nEOF\n"}), [])
+
+    def test_flat_sleep_is_reported_once(self):
+        got = _lint({"scripts/postStart.sh": "#!/bin/bash\nsleep 5\n"},
+                    codes=("blocking-sleep-in-hook", "hook-makes-fppd-wait"))
+        self.assertEqual(list(got), ["blocking-sleep-in-hook"])
+
+    def test_install_script_wait_is_silent(self):
+        self.assertEqual(self.hits({"scripts/fpp_install.sh": "#!/bin/bash\nsystemctl stop x\nsleep 3\n"}), [])
+
+    def test_severity(self):
+        got = _lint({"scripts/preStop.sh": "#!/bin/bash\nsystemctl stop x\n"}, codes=("hook-makes-fppd-wait",))
+        self.assertEqual(got["hook-makes-fppd-wait"][0], L.BEST_PRACTICE)
+
+
+class ServiceOutlivesFppd(unittest.TestCase):
+    """service-outlives-fppd: the plugin's own service, enabled at boot, with
+    nothing that stops it along with fppd."""
+
+    UNIT = "[Unit]\nDescription=x\n%s[Service]\n%sExecStart=/x\n"
+    INSTALL = "#!/bin/bash\nsystemctl enable my-x.service\n"
+
+    def hits(self, files: dict):
+        with tempfile.TemporaryDirectory() as tmp:
+            write_tree(tmp, files)
+            return [(h[0], h[1], h[2]) for h in L._service_outlives_fppd_hits(tmp)]
+
+    def test_enabled_and_never_stopped_fires(self):
+        # fpp-audio-preprocessed, fpp-data#305
+        self.assertEqual(self.hits({"my-x.service": self.UNIT % ("", ""), "scripts/fpp_install.sh": self.INSTALL}),
+                         [("scripts/fpp_install.sh", 2, "my-x.service")])
+
+    def test_variable_name_and_heredoc_unit_fire(self):
+        self.assertEqual(self.hits({"scripts/fpp_install.sh":
+            '#!/bin/bash\nSVC=my-x\ncat > "/etc/systemd/system/${SVC}.service" <<EOF\n[Service]\nExecStart=/x\nEOF\n'
+            'systemctl enable --now "$SVC"\n'}), [("scripts/fpp_install.sh", 7, "my-x.service")])
+
+    def test_stopped_in_hook_is_silent(self):
+        for stop in ("systemctl stop my-x", "systemctl --no-block stop my-x", "( systemctl stop my-x ) &"):
+            self.assertEqual(self.hits({"my-x.service": self.UNIT % ("", ""), "scripts/fpp_install.sh": self.INSTALL,
+                                        "scripts/preStop.sh": f"#!/bin/bash\n{stop}\n"}), [], stop)
+
+    def test_tied_to_fppd_oneshot_timer_and_foreign_units_are_silent(self):
+        self.assertEqual(self.hits({"my-x.service": self.UNIT % ("PartOf=fppd.service\n", ""),
+                                    "scripts/fpp_install.sh": self.INSTALL}), [])
+        self.assertEqual(self.hits({"my-x.service": self.UNIT % ("", "Type=oneshot\n"),
+                                    "scripts/fpp_install.sh": self.INSTALL}), [])
+        self.assertEqual(self.hits({"scripts/fpp_install.sh":
+            "#!/bin/bash\nsystemctl enable my-x.timer\nsystemctl --now enable smbd\n"}), [])
+
+
+class MenuInjects(unittest.TestCase):
+    """menu-injects-into-fpp-pages: fpp-data#341 and #347."""
+
+    def hits(self, files: dict):
+        with tempfile.TemporaryDirectory() as tmp:
+            write_tree(tmp, files)
+            return [(h[0], h[1]) for h in L._menu_injects_hits(tmp)]
+
+    def test_script_and_stylesheet_fire(self):
+        self.assertEqual(self.hits({"status_menu.inc":
+            "<li><a href=\"plugin.php?plugin=x\">X</a></li>\n<?php\n"
+            "echo '<link rel=\"stylesheet\" href=\"x.css\">';\necho '<script src=\"x.js\"></script>';\n"}),
+            [("status_menu.inc", 3), ("status_menu.inc", 4)])
+
+    def test_plain_menu_and_plugin_page_are_silent(self):
+        self.assertEqual(self.hits({"menu.inc": "<?php\n// <script> not here\necho '<li><a href=\"x\">X</a></li>';\n",
+                                    "content.php": "<script src=\"x.js\"></script>\n"}), [])
+
+
+class LeftoverTemplateDocs(unittest.TestCase):
+    def test_all_three_template_docs(self):
+        for name in ("PLUGIN_GUIDELINES.md", "PLUGININFO_FORMAT.md", "PLUGIN_SELF_REVIEW.md"):
+            self.assertIn("leftover-template-docs", _lint({name: "x\n"}, codes=("leftover-template-docs",)), name)
+        self.assertEqual(_lint({"README.md": "x\n"}, codes=("leftover-template-docs",)), {})
+
+
+class GtagWordBoundary(unittest.TestCase):
+    """phone-home: `createSvgTag(` (a QR library, fpp-data#331) isn't gtag()."""
+
+    def test_only_the_real_call_fires(self):
+        for line, n in (("qr.createSvgTag(4);\n", 0), ("gtag('config', 'G-1');\n", 1), ("window.gtag('event');\n", 1)):
+            with tempfile.TemporaryDirectory() as tmp:
+                write_tree(tmp, {"js/a.js": line})
+                self.assertEqual(len(list(L._phone_home_hits(tmp))), n, line)
 
 
 if __name__ == "__main__":
