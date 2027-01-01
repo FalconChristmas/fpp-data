@@ -72,6 +72,7 @@
             [ "fpp-net-watchdog", "https://raw.githubusercontent.com/chrkov/fpp-net-watchdog/refs/heads/main/pluginInfo.json", "Monitoring", "2026-12-22" ],
             [ "fpp-CrowdPlay", "https://raw.githubusercontent.com/focusedonsound/fpp-CrowdPlay/refs/heads/master/pluginInfo.json", "Interaction", "2026-11-18" ],
             [ "fpp-FlightMatrix", "https://raw.githubusercontent.com/TurtleThumper/fpp-FlightMatrix/refs/heads/main/pluginInfo.json", "Messaging", "2026-12-26" ],
-            [ "fpp-RemoteAccess", "https://raw.githubusercontent.com/focusedonsound/fpp-RemoteAccess/refs/heads/master/pluginInfo.json", "Monitoring", "2026-12-27" ]
+            [ "fpp-RemoteAccess", "https://raw.githubusercontent.com/focusedonsound/fpp-RemoteAccess/refs/heads/master/pluginInfo.json", "Monitoring", "2026-12-27" ],
+            [ "fpp-ListenLive", "https://raw.githubusercontent.com/jessica12ryan/fpp-ListenLive/refs/heads/main/pluginInfo.json", "Audio", "2026-11-21" ]
         ]
 }
